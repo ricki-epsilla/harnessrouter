@@ -3,9 +3,9 @@
 A realtime speech model is reached over a WebSocket and answers no chat call, so its id lives in
 the one vendor table whose provider the base is wired to, and only the realtime base lists it.
 The base has nothing built in: no tools of its own and no environment layer. Skills reach it as
-a list and a tool that loads one. Its
-connection's key stays on the runner's relay, which the broker cannot stand in for, so a brokered
-connection is refused in words.
+a list and a tool that loads one. With a key in owner trust
+its connection's key stays on the runner's relay; a connection the gateway brokers mints through
+the broker (tests/test_realtime_brokered_turn.py).
 """
 import asyncio
 import os
@@ -133,12 +133,11 @@ def test_the_base_mounts_no_environment_layer(monkeypatch):
     assert base["tools"] == [] and base["builtinSkills"] == []
 
 
-def test_a_brokered_connection_is_refused_rather_than_dialled_at_the_broker(monkeypatch):
+def test_with_a_key_in_owner_trust_the_connection_is_handed_over_and_the_socket_is_on_its_own_base(monkeypatch):
     """The driver mints a client secret through the runner's relay and opens the provider's socket
-    itself. The broker carries neither, and the base a brokered turn is handed is the broker's
-    address, where no realtime socket answers. So the turn's connection is refused before a
-    process starts: with a key in owner trust it is handed over; brokered (an Entra sign-in, or
-    any connection outside owner trust) it is not built at all."""
+    itself. With a key in owner trust the connection is handed over and both are on its base. A
+    connection the gateway brokers (a Microsoft Entra sign-in, or any connection outside owner trust)
+    runs too, through the broker's door for the mint: tests/test_realtime_brokered_turn.py."""
     assert "realtime" in gw._NATIVE_ONLY_BACKENDS
     key = {"name": "az", "backend": "realtime", "provider": "azure-foundry", "api_key": "k-0123456789",
            "base_url": "https://res.openai.azure.com"}
@@ -148,11 +147,6 @@ def test_a_brokered_connection_is_refused_rather_than_dialled_at_the_broker(monk
     assert out["base_url"] == "https://res.openai.azure.com/openai/v1"      # the base the socket is derived from
     assert realtime_backend.socket_url(out["base_url"], MODEL) == \
         "wss://res.openai.azure.com/openai/v1/realtime?model=gpt-realtime-2.1"
-    entra = {"name": "az", "backend": "realtime", "provider": "azure-foundry", "auth": "entra",
-             "tenant_id": "t", "client_id": "c", "client_secret": "s", "base_url": "https://res.openai.azure.com"}
-    assert gw._auth_from_conn(entra, "sess_1") is None
-    monkeypatch.setattr(gw, "SANDBOX_TRUST", "")
-    assert gw._auth_from_conn(key, "sess_1") is None
 
 
 def test_a_deployment_named_otherwise_is_reached_by_the_connections_own_row(monkeypatch):

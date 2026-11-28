@@ -2614,6 +2614,10 @@ class Auth(BaseModel):
     # base a turn is given is the broker's, to which every CLI appends its resource as usual.
     full_url: str | None = None
     namespace_tools: bool | str | None = None  # "1"/true to opt into namespace tools
+    # The provider's own address, when `base_url` is the gateway's broker: where a realtime turn opens its
+    # socket, which the broker does not carry. It holds no credential (the socket takes the client secret
+    # the mint answered). Unset on a connection whose key is on this box: the socket is at `base_url` then.
+    socket_base_url: str | None = None
     web_search: bool | str | None = None       # "1"/true to opt into built-in web search
 
 

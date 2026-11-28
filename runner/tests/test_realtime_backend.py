@@ -77,6 +77,28 @@ def test_the_driver_gets_the_placeholder_the_mint_through_the_relay_and_the_sock
     assert job["model"] == "gpt-realtime-2-1" and job["provider"] == "azure" and job["cwd"] == "/ws"
 
 
+def test_on_a_brokered_connection_the_mint_goes_to_the_broker_and_the_socket_to_the_provider():
+    """`base_url` is the gateway's broker and `api_key` the turn's credential there; the socket is on the
+    provider's own address, which the gateway names beside them."""
+    brokered = types.SimpleNamespace(api_key="hrt_turn-credential", base_url="http://127.0.0.1:8080/v1/llm",
+                                     socket_base_url=BASE)
+    _cmd, calls, env = build(auth=brokered)
+    # the route is made on the broker, and for the turn's model, as on a connection with a key
+    assert calls["relay"] == ("http://127.0.0.1:8080/v1/llm", "hrt_turn-credential", "gpt-realtime-2-1")
+    job = calls["job"]
+    assert job["mint_url"] == "http://127.0.0.1:40123/v1/realtime/client_secrets"        # still through this box's relay
+    assert job["ws_url"] == "wss://res.openai.azure.com/openai/v1/realtime?model=gpt-realtime-2-1"
+    assert "127.0.0.1:8080" not in job["ws_url"]                                         # never a socket at the broker
+    assert "hrt_turn-credential" not in json.dumps(job) + json.dumps(env)
+
+
+def test_a_connection_with_no_socket_address_of_its_own_opens_the_socket_on_its_base():
+    for a in (types.SimpleNamespace(api_key=KEY, base_url=BASE), types.SimpleNamespace(api_key=KEY, base_url=BASE, socket_base_url=None),
+              types.SimpleNamespace(api_key=KEY, base_url=BASE, socket_base_url="")):
+        _cmd, calls, _env = build(auth=a)
+        assert calls["job"]["ws_url"] == "wss://res.openai.azure.com/openai/v1/realtime?model=gpt-realtime-2-1"
+
+
 def test_a_turn_with_nothing_optional_says_so_in_plain_values():
     _cmd, calls, _env = build()
     job = calls["job"]

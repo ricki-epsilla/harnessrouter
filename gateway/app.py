@@ -1189,7 +1189,10 @@ def _policy_chain(raw: str) -> list[str]:
 _AUTH_FIELDS = ("api_key", "base_url", "aws_region", "aws_access_key_id", "aws_secret_access_key",
                 "aws_session_token", "aws_bearer_token", "gcp_project", "gcp_region",
                 "gcp_sa_json", "wire_api", "api_format", "full_url", "namespace_tools",
-                "web_search")
+                "web_search",
+                # the provider's own address, for a socket the broker does not carry (a realtime turn):
+                # set by _auth_from_conn on a brokered connection, never read from a stored one
+                "socket_base_url")
 
 
 # ── LLM egress broker ────────────────────────────────────────────────────────────────────────
@@ -1224,11 +1227,22 @@ _NATIVE_ONLY_BACKENDS = {"gemini",
                          # its credential boundary, and that needs the connection's key on the box
                          "qoder",
                          # realtime: the model is reached over a WebSocket on the provider's own host,
-                         # opened with a client secret the provider mints for the connection's key
-                         # (runner/realtime_backend.py). The broker carries neither the mint nor a
-                         # socket, so a brokered connection (Microsoft Entra sign-in included) is
-                         # refused in words rather than dialled at the broker's address
+                         # opened with a client secret the provider mints for the connection's
+                         # credential (runner/realtime_backend.py). The broker carries no socket. It
+                         # does carry the mint, the one HTTP request such a turn makes, for an Azure
+                         # connection (_realtime_brokered, _BROKER_REALTIME_MINT): so a connection that
+                         # signs in with Microsoft Entra runs a turn, and so does an instance that is
+                         # not in owner trust. Any other brokered connection is refused in words.
                          "realtime"}
+
+
+def _realtime_brokered(conn: dict) -> bool:
+    """Whether a realtime turn can run on this connection through the broker: an Azure connection, the one
+    provider the base is wired to. The broker mints the turn's client secret with the connection's own
+    credential (a key, or a Microsoft Entra token it keeps fresh), and the turn opens the socket itself on
+    the provider's host with that secret, which is the only credential the socket takes."""
+    return (str(conn.get("backend") or "") == "realtime"
+            and str(conn.get("provider") or "").strip().lower() in ("azure", "azure-foundry"))
 
 
 # ── A harness that drives another harness ─────────────────────────────────────────────────────
@@ -1384,6 +1398,7 @@ def _auth_from_conn(conn: dict, sid: str = "", effort: str = "") -> dict | None:
     out = {k: conn[k] for k in _AUTH_FIELDS if conn.get(k) is not None}
     for secret in _SECRET_AUTH_FIELDS:
         out.pop(secret, None)
+    out.pop("socket_base_url", None)        # this function's to set (below), never a connection's own
     # The same base the broker would forward to: an Azure endpoint pasted bare from the portal
     # gains its /openai/v1 here as well, because in owner trust the sandbox talks to the provider
     # with this base directly and a bare one 404s on every tool call ("Resource not found", the
@@ -1428,7 +1443,7 @@ def _auth_from_conn(conn: dict, sid: str = "", effort: str = "") -> dict | None:
         return out
 
     backend = str(conn.get("backend") or "")
-    if backend in _NATIVE_ONLY_BACKENDS:
+    if backend in _NATIVE_ONLY_BACKENDS and not _realtime_brokered(conn):
         why = ("its connection carries request headers, which only the broker sends"
                if SANDBOX_TRUST == "owner" else "HR_SANDBOX_TRUST=owner runs it")
         print(f"[broker] refusing to build sandbox auth for backend={backend!r}: it speaks the "
@@ -1445,6 +1460,10 @@ def _auth_from_conn(conn: dict, sid: str = "", effort: str = "") -> dict | None:
         print(f"[broker] refusing to build sandbox auth for provider={provider!r}: {log_reason}",
               flush=True)
         return None
+    if backend == "realtime":
+        # where the turn opens its socket: the provider's own address, which holds no credential. The
+        # base below is the broker's, for the mint.
+        out["socket_base_url"] = out.get("base_url") or ""
     out["api_key"] = _mint_turn_cred(sid, str(conn.get("name") or ""), effort)
     out["base_url"] = f"{_sandbox_broker_origin()}/v1/llm"
     # `full_url` describes the connection's own address, which the broker uses; the base handed over
@@ -4547,6 +4566,12 @@ _BROKER_ALLOWED_EXACT = {"messages", "messages/count_tokens", "responses", "chat
                          "completions", "embeddings", "models"}
 _BROKER_ALLOWED_PREFIX = ("responses/", "models/", "messages/batches")
 HR_BROKER_PATHS = os.environ.get("HR_BROKER_PATHS", "enforce").strip().lower()
+# The one request a realtime turn makes over HTTP: the provider's client-secret mint. It is not on the
+# inference allowlist, because it is not for every turn: llm_broker forwards it only as a POST, only on an
+# Azure connection, and only for a session that runs on the realtime base. Without the last of those, any
+# base's sandbox holding a turn credential for an Azure connection could mint realtime sessions that
+# nothing here would meter.
+_BROKER_REALTIME_MINT = "realtime/client_secrets"
 
 # Image generation rides the same broker as chat, so a task never holds a provider key. It is a
 # SEPARATE switch because the money works differently: this relay does not meter, and image APIs
@@ -5730,7 +5755,12 @@ async def llm_broker(path: str, request: Request):
     # CLIs append their own version segment (…/v1/messages, …/v1/responses) while provider
     # base_urls already end in /v1 — collapse the duplicate rather than 404 upstream.
     suffix = path[3:] if path.startswith("v1/") else path
-    if not _broker_path_allowed(suffix):
+    realtime_mint = suffix.strip("/").lower() == _BROKER_REALTIME_MINT
+    if realtime_mint and not (request.method == "POST" and str(v.get("backend") or "") == "realtime"
+                              and str(conn.get("provider") or "").strip().lower() in ("azure", "azure-foundry")):
+        print(f"[broker] a client-secret mint that is not a realtime turn's was refused sid={sid}", flush=True)
+        raise HTTPException(403, "this path is not available through the model broker")
+    if not realtime_mint and not _broker_path_allowed(suffix):
         print(f"[broker] path not on the inference allowlist: {suffix!r} (sid={sid}) "
               f"mode={HR_BROKER_PATHS}", flush=True)
         if HR_BROKER_PATHS == "enforce":

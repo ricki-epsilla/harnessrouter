@@ -70,14 +70,20 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
     mints for that model and no other. The driver
     is handed the placeholder and the relay's address for the mint, and the provider's own address
     for the socket, which carries no credential. The harness's instructions travel in the job: this
-    base reads no workspace file (the systemone precedent)."""
+    base reads no workspace file (the systemone precedent).
+
+    Two kinds of connection reach here. One whose key is on this box: `base_url` is the provider's,
+    for the mint and the socket both. One the gateway brokers (a Microsoft Entra sign-in, or an
+    instance that is not in owner trust): `base_url` is the gateway's broker and `api_key` the turn's
+    credential there, so the mint goes relay, broker, provider; and `socket_base_url` is the
+    provider's own address, where the socket is opened directly."""
     from fastapi import HTTPException
     pr = PROVIDER_ALIASES.get(provider or "azure", provider or "azure")
     if pr not in PROVIDERS:
         raise HTTPException(400, f"unknown realtime provider '{pr}' (one of {sorted(PROVIDERS)})")
     if not auth.api_key or not auth.base_url:
         raise HTTPException(400, "realtime needs a base_url and an API key (none configured)")
-    ws = socket_url(auth.base_url, model)
+    ws = socket_url(getattr(auth, "socket_base_url", None) or auth.base_url, model)
     if not ws:
         raise HTTPException(400, "realtime needs a base_url that is a web address")
     relay_base, token = relay(auth.base_url, auth.api_key, model)

@@ -1536,7 +1536,7 @@ installation, session state, tool policy, MCP, and qualification limits.
 ### Realtime Harness
 
 Add `realtime` to `HR_BACKENDS` to install the Realtime Harness, which runs a text turn on a
-realtime speech model. It is opt-in, and needs an Azure OpenAI connection with an API key. It is
+realtime speech model. It is opt-in, and needs an Azure OpenAI connection, with an API key or a Microsoft Entra sign-in. It is
 not a coding agent: its tools are the harness's MCP servers' and nothing else. See
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
 and what is not measured yet.
