@@ -35,9 +35,9 @@ relay.
 
 ## Connections
 
-An **Azure OpenAI / Azure AI Foundry** connection **with an API key**. The model id is the
-name of the deployment. The catalog holds one model, `gpt-realtime-2.1`, the one the Realtime
-Harness was measured on.
+An **Azure OpenAI / Azure AI Foundry** connection, with an API key or a Microsoft Entra sign-in. The
+model id is the name of the deployment. The catalog holds one model, `gpt-realtime-2.1`, the one
+the Realtime Harness was measured on.
 
 A deployment is named by whoever made the resource. Where yours is not named
 `gpt-realtime-2.1`, add a model row to the connection (**Keys**, the connection, **Add
@@ -45,13 +45,23 @@ model**): the model `gpt-realtime-2.1`, and your deployment's name as its id. Th
 to a connection saved in the console or through the API. A connection set from the environment
 (`HR_SECRET_GLOBAL_HARNESS_CONN_…`) has no rows, so its deployment must carry the model's name.
 
+How the turn reaches the provider depends on where the connection's credential may be:
+
+- **A key, on an instance in owner trust** (this image's default). The key stays on the runner's
+  loopback relay, which makes the one request above to the provider with it.
+- **A Microsoft Entra sign-in, or any instance that is not in owner trust.** The credential stays in
+  the gateway. The relay makes the same one request, for the turn's model and once, but to the
+  gateway's model broker, with the turn's credential there. The broker sends it on with the
+  connection's own credential (a key, or an Entra token it keeps fresh), and forwards it only as a
+  `POST`, only on an Azure connection, and only for a session that runs on this base. So another
+  base's turn, holding its own credential for the same connection, cannot mint a realtime session.
+
+Either way the turn then opens the model's socket itself, on the provider's own address, with the
+client secret the mint answered. The socket takes no other credential and passes through nothing
+of ours.
+
 Not supported yet:
 
-- **A connection that signs in with Microsoft Entra.** Such a connection is always sent
-  through the gateway's model broker, and the broker carries neither the client-secret
-  request nor a WebSocket. A turn on one is refused with that reason before it starts.
-- **An instance that is not in owner trust** (`HR_SANDBOX_TRUST` other than `owner`), for the
-  same reason.
 - **Any other provider.** OpenAI speaks the same wire and is added when it has a measured
   column. No aggregator carries the realtime socket, and no custom endpoint format names it.
 

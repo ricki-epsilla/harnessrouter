@@ -5573,8 +5573,8 @@ maintainer's confirmation of each:
 | B-03, B-05, B-06 | The rule holds for a conversation without files, but the suite reaches it only through the file fixture |
 | T-13, T-14 | The server's `ask_user` tool is served to the claude base only |
 
-Known limits, each stated in realtime.md: an Azure connection with an API key only (a Microsoft
-Entra sign-in and an instance outside owner trust are refused before the turn starts); MCP servers
+Known limits, each stated in realtime.md: an Azure connection only, with a key or a Microsoft Entra
+sign-in (a brokered connection mints through the gateway's broker); MCP servers
 by URL only; skills as loaded instructions, none that runs scripts; no environment layer. The served model is reported once the Realtime
 Harness pin includes its `session.created` model field; on the current pin a turn names none.
 
