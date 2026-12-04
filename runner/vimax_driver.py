@@ -233,6 +233,10 @@ def check(src: str = "") -> str:
             ("ImageOutput.save_b64 and VideoOutput.save_bytes", outputs),
             ("the render pipeline's video_clips_start and video_clip_exists stages",
              '"video_clips_start"' in stages and '"video_clip_exists"' in stages),
+            # what vimax_media.scope_of reads a call's scene and kind from
+            ("the render pipeline's scoped progress (_scoped_progress, with a transition video's artifact)",
+             "def _scoped_progress(progress, **scope):" in stages and "payload = dict(scope)" in stages
+             and f'artifact="{vimax_media.TRANSITION}"' in stages),
             ("AgentLoop.history", isinstance(getattr(loop, "history", None), list)),
             ("AgentLoop.stream_events", callable(getattr(loop, "stream_events", None))),
             ("PromptBuilder.prompt_dir", hasattr(loop.prompt_builder, "prompt_dir")),
@@ -264,7 +268,9 @@ def film_for(job: dict, cwd: pathlib.Path, sid: str, emit, send=None):
         return None
     server = vimax_media.MediaServer(str(media["url"]), media.get("headers") or {}, *([send] if send else []))
     return vimax_media.Film(server, cwd / ".harness" / "vimax" / sid / "media.json",
-                            notice=lambda text: emit({"type": "system", "subtype": "notice", "text": text}))
+                            notice=lambda text: emit({"type": "system", "subtype": "notice", "text": text}),
+                            # every picture and clip asked of the media server, as a tool call of the turn
+                            trace=emit)
 
 
 def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None):
@@ -429,6 +435,8 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
         # ViMax writes a turn into its history only when the turn ends, so a stopped one would leave no
         # trace: the next turn would not know the person had asked. The request is kept, with a line in
         # place of the answer.
+        if callable(getattr(film, "close_open", None)):
+            film.close_open()           # the media requests still shown as open, before the call they are inside
         for call_id in calls:
             emit({"type": "user", "message": {"content": [
                 {"type": "tool_result", "tool_use_id": call_id, "is_error": True, "content": "cancelled"}]}})
@@ -450,6 +458,15 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
     else:
         out.update(subtype="success", is_error=False, result=answer)
     save_history(cwd, sid, loop.history)
+    account = film.account() if callable(getattr(film, "account", None)) else ""
+    if account:
+        emit({"type": "system", "subtype": "notice", "text": account})
+    # However the turn ended: a film stopped half way has pictures and clips that were paid for.
+    try:
+        import vimax_products
+        vimax_products.publish(cwd)
+    except Exception:  # noqa: BLE001 — a copy that failed costs the person a file in a list, never the turn's result
+        pass
     emit(out)
     return out
 

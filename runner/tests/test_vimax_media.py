@@ -13,7 +13,12 @@ classes back to its own adapter module, are skipped where ViMax is not installed
   no two tool calls overlap, however many ViMax starts at once
   a clip: started from its first frame, at a length the model renders, asked after until it lands
   at the session's budget the film stops: nothing more is sent, and a clip already paid for is collected
-  a film that cannot be finished on what the session has left is not started
+  a film that cannot be finished on what the session has left is not started, and a film of several
+      scenes is held against what is left scene by scene
+  a clip's price is asked for at the length the clip is asked for
+  a transition video is counted by the cap and told apart from the film's clips
+  every picture and clip asked of the media server is a tool call of the turn, opened when it is sent
+      and closed once; a turn that asked for any says how many and what they were estimated at
 """
 import asyncio
 import hashlib
@@ -55,6 +60,8 @@ class Fake:
         self.generations = 0
         self.polls_until_ready = 2
         self.fail_job = ""                           # an error for every clip
+        self.usd_per_second: float | None = None     # when set, a video's price is by the length asked about
+        self.says: dict[str, dict] = {}              # what a generation's answer carries besides its job
         self.caps = {"capabilities": [
             {"name": "text_to_video", "available": True, "limits": {"durations_s": [5, 10], "aspects": ["16:9", "9:16"]}},
             {"name": "image_to_video", "available": True, "limits": {"durations_s": [5, 10]},
@@ -102,7 +109,13 @@ class Fake:
     def _tool(self, name, args):
         self.tools.append((name, args))
         if name == "list_capabilities":
-            return self._result(self.caps)
+            if self.usd_per_second is None:
+                return self._result(self.caps)
+            secs = float(args.get("seconds", 6))     # as the media server: asked about no length, it answers for 6 s
+            priced = json.loads(json.dumps(self.caps))
+            for row in priced["capabilities"]:
+                row["estimated_usd_per_unit"] = round(self.usd_per_second * secs, 6)
+            return self._result(priced)
         if name in ("generate_image", "generate_video"):
             self.generations += 1
             if self.refuse_from is not None and self.generations > self.refuse_from:
@@ -114,13 +127,14 @@ class Fake:
                 if args["aspect"] not in (row["limits"].get("aspects") or []):
                     return self._result(error=f"No model is available for {cap} right now. Nothing was generated and nothing was charged.")
             jid = self._id("mjob_")
+            said = dict(self.says.get(name) or {})                         # what the server adds: its model, its estimate
             if name == "generate_image":
                 med = self._id("med_")
                 self.files[med] = png(self._n) + b"made by the server"     # never the bytes of a test's own picture
                 self.jobs[jid] = {"status": "succeeded", "media_id": med}
-                return self._result({"job_id": jid, "status": "succeeded", "media_id": med})
+                return self._result({"job_id": jid, "status": "succeeded", "media_id": med, **said})
             self.jobs[jid] = {"status": "running", "polls": 0}
-            return self._result({"job_id": jid, "status": "running"})
+            return self._result({"job_id": jid, "status": "running", **said})
         if name == "check_jobs":
             rows = []
             for jid in args["job_ids"]:
@@ -220,7 +234,7 @@ def test_a_still_is_one_tool_call_and_the_bytes_behind_its_id(tmp_path):
     med = next(iter(fake.files))
     assert data == fake.files[med] and ("GET", f"{URL}/files/{med}") in fake.requests
     assert fake.auth_seen == {f"Bearer {TOKEN}"}
-    assert f.made == {"images": 1, "clips": 0}
+    assert f.made == {"images": 1, "clips": 0, "transitions": 0}
 
 
 @pytest.mark.parametrize("size", [None, "", "512", "wide", "1600x900\n", "16000000x9"])
@@ -476,7 +490,14 @@ def test_the_film_is_held_against_the_budget_once_and_not_for_every_clip(tmp_pat
 def test_clips_started_together_all_wait_for_the_one_answer(tmp_path):
     """ViMax starts its clips at once. The first asks whether the film can be finished; the others must
     not be sent to the media server while that is being answered."""
-    f, fake = film(tmp_path)
+    fake = Fake()
+    waits: list[float] = []
+
+    async def sleep(s):
+        waits.append(s)
+        await asyncio.sleep(0)
+
+    f = vm.Film(vm.MediaServer(URL, {}, fake.send), tmp_path / "media.json", sleep=sleep)
     fake.caps["session"]["spent_usd"] = 24.0
     f.progress("video_clips_start", {"shot_count": 5})
     frame = saved(tmp_path, "f.png", png(1))
@@ -487,6 +508,7 @@ def test_clips_started_together_all_wait_for_the_one_answer(tmp_path):
     out = run(five_at_once())
     assert all(isinstance(o, vm.MediaStopped) for o in out), out
     assert fake.called("generate_video") == [] and len(fake.called("list_capabilities")) == 1
+    assert waits.count(0.3) == 1                            # the four that waited are told, not held again
     assert sum("was not started" in str(o) for o in out) == 5
 
 
@@ -499,6 +521,258 @@ def test_clips_already_on_disk_are_not_counted_against_what_is_left(tmp_path):
     assert f.shots == 8
     run(f.video("shot 4", [saved(tmp_path, "f.png", png(1))]))
     assert len(fake.called("generate_video")) == 1
+
+
+def scoped(progress, **scope):
+    """ViMax's `_scoped_progress`, as its render pipeline has it (script2video_pipeline.py, 1.2.0). The last
+    test of this file holds this copy against the installed one."""
+    if progress is None:
+        return None
+
+    def emit(stage, message, metadata=None):
+        payload = dict(scope)
+        payload.update(metadata or {})
+        progress(stage, message, payload)
+
+    return emit
+
+
+def test_what_a_call_is_for_is_read_from_the_progress_vimax_scoped_for_it():
+    heard = []
+    base = lambda stage, message, metadata: heard.append((stage, metadata))  # noqa: E731
+    clip = scoped(scoped(base, scene_idx=2), shot_idx=4, artifact="video_clip")
+    assert vm.scope_of(clip) == {"scene_idx": 2, "shot_idx": 4, "artifact": "video_clip"}
+    assert vm.scope_of(scoped(base, camera_idx=1, artifact=vm.TRANSITION))["artifact"] == "transition_video"
+    assert vm.scope_of(scoped(scoped(base, shot_idx=1), shot_idx=9)) == {"shot_idx": 9}      # the nearest one
+    for other in (None, base, print, "progress", scoped(None, scene_idx=1), lambda *a: heard):
+        assert vm.scope_of(other) == {}
+    clip("video_create", "m", {"seconds": 5})                # reading it changed nothing of what it does
+    assert heard == [("video_create", {"scene_idx": 2, "shot_idx": 4, "artifact": "video_clip", "seconds": 5})]
+
+
+def test_a_film_of_several_scenes_is_held_against_what_is_left_scene_by_scene(tmp_path):
+    """ViMax renders one scene after another and counts a scene's shots when it reaches it. The first
+    scene fitting says nothing about the second."""
+    fake = Fake()
+    waits: list[float] = []
+
+    async def sleep(s):
+        waits.append(s)
+        await asyncio.sleep(0)
+
+    f = vm.Film(vm.MediaServer(URL, {}, fake.send), tmp_path / "media.json", sleep=sleep)
+    frame = saved(tmp_path, "f.png", png(1))
+    heard = lambda *a: None  # noqa: E731
+    f.progress("video_clips_start", {"shot_count": 2})
+    for i in range(2):
+        run(f.video(f"shot {i}", [frame], scoped(scoped(heard, scene_idx=0), shot_idx=i, artifact="video_clip")))
+    assert waits.count(0.3) == 1 and len(fake.called("generate_video")) == 2      # once for the scene
+
+    fake.caps["session"]["spent_usd"] = 21.0                # $4 left, $2 a clip
+    f.progress("video_clips_start", {"shot_count": 3})      # the second scene's own count
+    with pytest.raises(vm.MediaStopped) as e:
+        run(f.video("shot 0", [frame], scoped(scoped(heard, scene_idx=1), shot_idx=0, artifact="video_clip")))
+    said = str(e.value)
+    assert "3 clips" in said and "$6.00" in said and "$4.00" in said and "covers 2" in said
+    assert "The 2 clips of the scenes before it are kept" in said and "No clip was rendered" not in said
+    assert waits.count(0.3) == 2 and len(fake.called("generate_video")) == 2      # held again, and nothing sent
+    with pytest.raises(vm.MediaStopped):
+        run(f.video("shot 1", [frame], scoped(scoped(heard, scene_idx=1), shot_idx=1, artifact="video_clip")))
+    assert waits.count(0.3) == 2                            # a stopped film is not held against anything again
+
+
+def test_a_scene_that_fits_goes_on_after_the_one_before_it(tmp_path):
+    f, fake = film(tmp_path)
+    frame = saved(tmp_path, "f.png", png(1))
+    heard = lambda *a: None  # noqa: E731
+    for scene in range(3):
+        f.progress("video_clips_start", {"shot_count": 1})
+        run(f.video("shot 0", [frame], scoped(scoped(heard, scene_idx=scene), shot_idx=0, artifact="video_clip")))
+    assert len(fake.called("generate_video")) == 3 and f.made["clips"] == 3 and not f.stopped
+
+
+def test_a_clips_price_is_asked_for_at_the_length_the_clip_is_asked_for(tmp_path):
+    """A video is priced by its length, and the media server asked about no length answers for six
+    seconds. Five are asked for, so five are what the film is held against."""
+    f, fake = film(tmp_path)
+    fake.usd_per_second = 0.5                               # $2.50 a clip of 5 s, $3.00 one of 6 s
+    fake.caps["session"]["spent_usd"] = 20.0                # $5 left: two clips of 5 s fit, two of 6 s do not
+    f.progress("video_clips_start", {"shot_count": 2})
+    frame = saved(tmp_path, "f.png", png(1))
+    for i in range(2):
+        run(f.video(f"shot {i}", [frame]))
+    assert fake.called("list_capabilities") == [{"seconds": 5.0}]
+    assert [a["seconds"] for a in fake.called("generate_video")] == [5.0, 5.0]
+
+
+def test_a_model_that_renders_another_length_is_priced_at_that_length(tmp_path):
+    f, fake = film(tmp_path)
+    fake.usd_per_second = 0.5
+    for row in fake.caps["capabilities"]:
+        row["limits"]["durations_s"] = [6, 10]              # no clip of 5 s: 6 s is asked for, $3.00
+    fake.caps["session"]["spent_usd"] = 20.0                # $5 left, and two clips of 6 s are $6
+    f.progress("video_clips_start", {"shot_count": 2})
+    with pytest.raises(vm.MediaStopped) as e:
+        run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    assert "$6.00 at $3.00 a clip" in str(e.value) and "covers 1" in str(e.value)
+    assert fake.called("list_capabilities") == [{"seconds": 5.0}, {"seconds": 6.0}]
+    assert fake.called("generate_video") == []
+
+
+def test_a_transition_video_is_counted_by_the_cap_and_told_apart_from_the_films_clips(tmp_path, monkeypatch):
+    """Where one camera follows another's shot, ViMax renders a video only to cut a frame out of it. It
+    is paid for like a clip, so the cap counts it; it is no clip of the film, so it is not called one."""
+    monkeypatch.setenv("HR_VIMAX_MAX_CLIPS", "2")
+    f, fake = film(tmp_path)
+    frame = saved(tmp_path, "f.png", png(1))
+    heard = lambda *a: None  # noqa: E731
+    run(f.video("two shots", [frame], scoped(heard, camera_idx=1, shot_idx=1, parent_shot_idx=0, artifact=vm.TRANSITION)))
+    run(f.video("shot 0", [frame], scoped(heard, shot_idx=0, artifact="video_clip")))
+    assert f.made == {"images": 0, "clips": 1, "transitions": 1} and f.started_clips == 2
+    assert f.made_words() == "0 pictures and 1 clips, and 1 transition video ViMax drew a frame from"
+    with pytest.raises(vm.MediaStopped):
+        run(f.video("shot 1", [frame], scoped(heard, shot_idx=1, artifact="video_clip")))
+    assert len(fake.called("generate_video")) == 2          # the transition was one of the two the turn may start
+
+
+def test_what_was_made_names_no_transition_when_there_was_none(tmp_path):
+    f, fake = film(tmp_path)
+    fake.refuse_from = 1
+    run(f.image("a still"))
+    with pytest.raises(vm.MediaStopped) as e:
+        run(f.image("one more"))
+    assert "1 pictures and 0 clips, which are kept" in str(e.value) and "transition" not in str(e.value)
+
+
+# ── what the turn shows of it ─────────────────────────────────────────────────────────────────
+def traced(tmp_path, fake=None):
+    fake = fake or Fake()
+    rows: list[dict] = []
+    f = vm.Film(vm.MediaServer(URL, {"Authorization": f"Bearer {TOKEN}"}, fake.send), tmp_path / "media.json",
+                sleep=no_sleep, trace=rows.append)
+    return f, fake, rows
+
+
+def blocks(rows: list[dict]) -> list[dict]:
+    return [e["message"]["content"][0] for e in rows]
+
+
+def test_a_still_is_shown_as_the_media_servers_tool_call_with_what_was_sent_and_what_came_back(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.says["generate_image"] = {"model": "an-image-model", "estimated_usd": 0.034}
+    run(f.image("a lighthouse at dusk", size="1600x900"))
+    assert [e["type"] for e in rows] == ["assistant", "user"]                # claude's stream-json, as the runner reads it
+    use, got = blocks(rows)
+    assert use == {"type": "tool_use", "id": "media_1", "name": "mcp__media__generate_image",
+                   "input": {"prompt": "a lighthouse at dusk", "size": "1600x900"}}
+    assert got["type"] == "tool_result" and got["tool_use_id"] == "media_1" and got["is_error"] is False
+    said = json.loads(got["content"])
+    assert said["status"] == "succeeded" and said["media_id"] in fake.files
+    assert said["model"] == "an-image-model" and said["estimated_usd"] == 0.034
+    assert TOKEN not in json.dumps(rows)
+
+
+def test_a_clip_is_shown_from_the_request_to_the_landing_and_asking_after_it_is_not(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.polls_until_ready = 4
+    heard = lambda *a: None  # noqa: E731
+    run(f.video("she turns", [saved(tmp_path, "f.png", png(1))],
+                scoped(scoped(heard, scene_idx=0), shot_idx=3, artifact="video_clip")))
+    assert len(fake.called("check_jobs")) == 4 and len(rows) == 2            # no row for a poll, a look at the limits or an upload
+    use, got = blocks(rows)
+    assert use["name"] == "mcp__media__generate_video"
+    sent = fake.called("generate_video")[0]
+    assert use["input"] == {**sent, "for": {"scene_idx": 0, "shot_idx": 3, "artifact": "video_clip"}}
+    assert json.loads(got["content"])["status"] == "succeeded" and got["tool_use_id"] == use["id"]
+
+
+def test_a_row_is_opened_when_its_request_is_sent_and_never_for_one_that_is_not(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.refuse_from = 1
+
+    async def three_at_once():
+        return await asyncio.gather(*[f.image(f"still {i}") for i in range(3)], return_exceptions=True)
+
+    out = run(three_at_once())
+    assert sum(isinstance(o, bytes) for o in out) == 1 and sum(isinstance(o, vm.MediaStopped) for o in out) == 2
+    uses = [b for b in blocks(rows) if b["type"] == "tool_use"]
+    results = [b for b in blocks(rows) if b["type"] == "tool_result"]
+    assert [u["id"] for u in uses] == ["media_1", "media_2"]                 # the third was never sent, so never shown
+    assert {r["tool_use_id"]: r["is_error"] for r in results} == {"media_1": False, "media_2": True}
+    refused = next(r for r in results if r["is_error"])
+    assert "media budget was reached" in refused["content"] and f.open_rows == []
+    for u in uses:                                                           # opened before it was closed, each once
+        at = [i for i, b in enumerate(blocks(rows)) if b.get("id") == u["id"] or b.get("tool_use_id") == u["id"]]
+        assert len(at) == 2 and blocks(rows)[at[0]]["type"] == "tool_use"
+
+
+def test_a_clip_that_could_not_be_made_is_closed_with_the_reason(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.fail_job = "the provider refused the prompt"
+    with pytest.raises(RuntimeError):
+        run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    got = blocks(rows)[-1]
+    assert got["is_error"] is True and "the provider refused the prompt" in got["content"] and f.open_rows == []
+
+
+def test_a_turn_that_is_stopped_closes_what_it_had_shown_as_open(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.polls_until_ready = 10 ** 6                         # a clip that does not land while the test looks
+
+    async def stopped_while_rendering():
+        clip = asyncio.ensure_future(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+        while not fake.called("check_jobs"):
+            await asyncio.sleep(0)
+        clip.cancel()
+        await asyncio.wait({clip})
+        return clip.cancelled()
+
+    assert run(stopped_while_rendering()) is True
+    assert f.open_rows == ["media_1"] and len(rows) == 1     # a cancel is not a failure the row hears of
+    f.close_open()
+    assert blocks(rows)[-1] == {"type": "tool_result", "tool_use_id": "media_1", "is_error": True, "content": "cancelled"}
+    f.close_open()
+    assert len(rows) == 2 and f.open_rows == []              # once
+
+
+def test_the_turn_says_what_it_asked_for_and_what_that_was_estimated_at(tmp_path):
+    f, fake, _rows = traced(tmp_path)
+    assert f.account() == ""                                 # a turn that asked for nothing says nothing
+    fake.says = {"generate_image": {"estimated_usd": 0.034}, "generate_video": {"estimated_usd": 0.56}}
+    frame = saved(tmp_path, "f.png", png(1))
+    heard = lambda *a: None  # noqa: E731
+    for i in range(3):
+        run(f.image(f"still {i}"))
+    run(f.video("two shots", [frame], scoped(heard, artifact=vm.TRANSITION)))
+    run(f.video("shot 0", [frame], scoped(heard, artifact="video_clip")))
+    assert f.asked == {"generate_image": 3, "generate_video": 2}
+    assert f.account() == ("This turn asked the media server for 3 pictures and 2 videos (1 of the videos was a "
+                           "transition ViMax drew a frame from). The media server's estimate for them is $1.22.")
+
+
+def test_an_estimate_is_never_made_up_for_what_the_media_server_gave_none_for(tmp_path):
+    f, fake, _rows = traced(tmp_path)
+    run(f.image("a still"))
+    assert f.account() == ("This turn asked the media server for 1 picture and 0 videos. "
+                           "The media server gave no estimate of their cost.")
+    fake.says = {"generate_video": {"estimated_usd": 0.56}}
+    run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    assert f.account() == ("This turn asked the media server for 1 picture and 1 video. The media server's estimate "
+                           "for 1 of them is $0.56; it gave none for the other 1.")
+
+
+def test_a_request_the_media_server_refused_is_not_counted_as_asked(tmp_path):
+    f, fake, _rows = traced(tmp_path)
+    fake.refuse_from = 0
+    with pytest.raises(vm.MediaStopped):
+        run(f.image("a still"))
+    assert f.asked == {"generate_image": 0, "generate_video": 0} and f.account() == ""
+
+
+def test_without_a_trace_nothing_is_shown_and_nothing_else_changes(tmp_path):
+    f, fake = film(tmp_path)
+    run(f.image("a still"))
+    assert f.made["images"] == 1 and f.open_rows == []
 
 
 @pytest.mark.parametrize("change", ["no price", "no session", "no count", "odd session"])
@@ -680,6 +954,27 @@ def test_vimaxs_render_tool_is_handed_generators_whose_results_it_can_save(tmp_p
     assert (tmp_path / "side.png").read_bytes() == fake.files[fake.called("generate_video")[0]["from_image"]]
     assert (tmp_path / "video.mp4").read_bytes().startswith(b"\x00\x00\x00\x18ftyp")
     assert not [r for r in fake.requests if r == ("POST", f"{URL}/files")]
+
+
+def test_the_scoped_progress_read_here_is_the_one_vimax_has():
+    """`scoped` above is a copy. This holds it, and what scope_of reads, against ViMax's own function,
+    taken out of its pipeline's source (importing the pipeline needs everything a render needs)."""
+    import ast
+    src = os.environ.get("HR_VIMAX_SRC", "") or __import__("vimax_driver").source_dir()
+    if not src or not (pathlib.Path(src) / "pipelines" / "script2video_pipeline.py").is_file():
+        pytest.skip("ViMax is not here: it is installed in a venv of its own (or name a tree in HR_VIMAX_SRC)")
+    text = (pathlib.Path(src) / "pipelines" / "script2video_pipeline.py").read_text(encoding="utf-8")
+    wanted = [n for n in ast.parse(text).body
+              if isinstance(n, ast.FunctionDef) and n.name in ("_emit_render_progress", "_scoped_progress")]
+    assert len(wanted) == 2
+    theirs: dict = {"Dict": dict, "Any": object}
+    exec(compile(ast.Module(body=wanted, type_ignores=[]), "script2video_pipeline.py", "exec"), theirs)  # noqa: S102
+    heard = []
+    base = lambda stage, message, metadata: heard.append(metadata)  # noqa: E731
+    call = theirs["_scoped_progress"](theirs["_scoped_progress"](base, scene_idx=1), shot_idx=3, artifact=vm.TRANSITION)
+    assert vm.scope_of(call) == vm.scope_of(scoped(scoped(base, scene_idx=1), shot_idx=3, artifact=vm.TRANSITION)) \
+        == {"scene_idx": 1, "shot_idx": 3, "artifact": "transition_video"}
+    assert f'artifact="{vm.TRANSITION}"' in text            # the word ViMax itself scopes a transition video with
 
 
 def test_a_vimax_without_the_two_builders_is_not_connected():
