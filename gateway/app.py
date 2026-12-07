@@ -10919,10 +10919,10 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # 'medium', 'high', and 'xhigh'". ViMax sends no reasoning_effort and the turn asked for no level,
 # so the 'none' was the relay's own (it sets it when a provider's refusal names that fix, the
 # gpt-5.6 pattern, and logs only the last refusal: the first one was not seen).
-# TRIAL, on the verification branch only (never for a pull request): three more names offered so the
-# support matrix can measure them on this base. A name stays only if its row passes.
-_MODEL_CATALOG["vimax"] = {"default": "gpt-5.4",
-                           "models": ["gpt-5.4", "gpt-6.1-sol", "claude-haiku-5.5", "deepseek-v4.1-flash"]}
+# MEASUREMENT, on the verification branch only (never for a pull request): every name cline offers, the
+# measured base that speaks chat completions as vimax does, so the support matrix can measure each on
+# this base. A name goes into the pull request only if its row passes.
+_MODEL_CATALOG["vimax"] = {"default": "gpt-5.4", "models": list(_MODEL_CATALOG["cline"]["models"])}
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
