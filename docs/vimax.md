@@ -31,9 +31,9 @@ instance serves. The system prompt says so.
   planning pipelines inside its tools call the model too.
 - **The default model is `gpt-5.5`**, ViMax's own default and the model its prompts were written
   on (our call: the other bases that speak chat completions default to `claude-sonnet-5.5`). Any
-  of the models below can be chosen instead. The films and follow-up turns measured below were
-  made on `gpt-5.4`, the default until 2026-12-09; on `gpt-5.5` the support matrix's five
-  scenarios, skills and `run_command` are measured, on two providers, and a film is not.
+  of the models below can be chosen instead. Measured on `gpt-5.5`: the support matrix's five
+  scenarios, skills and `run_command` on two providers, and one film with its follow-up turns.
+  The other films and follow-up turns below were made on `gpt-5.4`, the default until 2026-12-09.
   `gpt-6.1-sol` refused ViMax's request on the provider the first live runs used (400,
   `'reasoning_effort' does not support 'none'`).
 - **The models it offers** are the 68 that passed the support matrix's five scenarios on it, on one
@@ -313,8 +313,11 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
     storyboard, stored a corrected requirement with one more call to the planning tool (which
     made nothing), and rendered. The film is the same shot at night under one street lamp, and
     the shot list written in the next turn is the night's.
-  - Not seen together in one run: a revised story, the script written again from it, and a
-    corrected requirement.
+  - The same four messages on `gpt-5.5` (the fifth run): the model revised the story, stored a
+    corrected requirement, and rendered with `force`, in that order. The script was written again
+    from the story, 2 pictures and 1 clip were made again, the portraits were kept, and the film
+    is the same shot at night under one street lamp. The estimates were 1.01 USD for the first
+    film and 0.63 for the change. It called no skill and no command in any of the four turns.
 - The support matrix's five scenarios on one provider, 72 models run and 68 passing
   (docs/support-matrix-notes.md).
 - Before that film, five console turns stopped part way, and each cause is fixed here or in the
@@ -322,10 +325,12 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
   the size of the pictures in one model request, and image models that were sent one input
   picture where three were asked for.
 - The UHP conformance suite, class `full`, with the fixture memory provider: 110 pass, 0 fail,
-  1 skip. The skip is ME-11, which needs a memory provider that declares `holds`. The 110
-  were run with a change to the suite's P-02 and P-05 that has since landed on main; on the
-  suite before it P-02 fails on this base, because a ViMax harness holds the media server's entry
-  from the moment it is made. The suite has not been run again on main since.
+  1 skip, run twice. The skip is ME-11, which needs a memory provider that declares `holds`.
+  - 2026-12-03, on `gpt-5.4`, with another base installed beside this one: the base then refused
+    an environment, and the suite read EN-07's on the other base.
+  - 2026-12-09, on `gpt-5.5`, with this base alone and the suite as main has it: EN-07 is this
+    base's own answer. The agent read the file at the environment's mount and its write there
+    was refused.
 
 - Skills and `run_command` (2026-12-09), on `gpt-5.5`, on two providers one after the other, the
   same three turns on each:
@@ -338,11 +343,28 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
     inside the command and succeeded from the container outside it; no name was the driver's key,
     its job or the instance's key, and none had a credential's shape.
 
+- An environment (2026-12-09), on `gpt-5.5`: built on the instance with one script and one declared
+  pip package, and named by a harness on this base.
+  - The instructions carried its section: asked for the project's command, the answer was the
+    environment's entry line.
+  - A command ran the project's script on the environment's package (the line only that prints),
+    with `PROJECT_ROOT` at the mount. Its write into the environment failed, and it could not
+    reach the network.
+  - The same command on a harness without the environment found neither the script nor the mount.
+  - Asked in one command to run the script and to write into the project, the model declined the
+    whole command: its instructions say the project is read-only.
+
 ## What is not measured yet
 
-- An environment on a live instance: its packages reached by a command. Covered by tests.
-- A film planned and rendered on `gpt-5.5`. Asked for a plan without being told which of ViMax's
-  two workflows to use, it asked the person which one, and the turn ended there.
+- Prompt-cache reads on a Claude model. ViMax sets no cache breakpoint of its own, and on the
+  support matrix's twelve Claude rows nothing was read from cache. The base's route now asks the
+  relay for the breakpoints it sets for the other chat bases, on the two upstreams measured to
+  read them back. Covered by a test; a live turn has not been read since.
+- Whether a command can read the runner's internal key file. A command sees the file's path among
+  its variables. By the code the file and its folder are root's alone and a command runs as the
+  session's own user.
+- A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
+  `gpt-5.5` asked the person which one, and the turn ended there, waiting for the answer.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
 - A second provider column of the support matrix, the family tour and the benchmark dimension.
