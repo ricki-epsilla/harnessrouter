@@ -354,30 +354,64 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
   - Asked in one command to run the script and to write into the project, the model declined the
     whole command: its instructions say the project is read-only.
 
+- Prompt-cache reads on a Claude model (2026-12-10), `claude-sonnet-5.5` through Vercel AI Gateway.
+  ViMax sets no cache breakpoint of its own, and on the support matrix's twelve Claude rows nothing
+  was read from cache. The base's route now asks the relay for the breakpoints it sets for the
+  other chat bases. The same short skill question twice: the first turn read 7,152 of its 14,525
+  input tokens from cache, the second 14,519 of 14,525.
+- The runner's internal key file (2026-12-10). A command sees the file's path among its variables
+  and cannot read it: the folder is root's alone (mode 700) and so is the file (600), a command
+  runs as the session's own user, and `test -r` from a command in a turn answered no.
+- A plan on `gpt-5.5` through TokenRouter (2026-12-10), the workflow named: taken to the storyboard
+  in one turn, nothing rendered, no question asked.
+
+- A film of two scenes and three shots (2026-12-10), on `gpt-5.5`, asked for as exactly that, with
+  `HR_VIMAX_MAX_CLIPS=3`. The film came out, 15 seconds, over two turns and not one:
+  - ViMax's planning wrote three shots for each scene. The render began on that plan and started
+    three clips.
+  - The model then read the plan, saw six shots where three were asked for, rewrote the plan's
+    files itself with `run_command`, and rendered again with `force`. That render needed a clip
+    more than the turn's limit allowed, so the turn ended without a film. Its answer said so, named
+    the limit and the missing file, and said the render can go on in a later turn.
+  - The next turn that rendered finished the film and kept the first scene as it was.
+  - No request was refused for its size.
+  - The media server's estimates: 2.19 USD for the first turn, 1.92 USD for the one that finished.
+- A change to one shot of three (2026-12-10), in that same film: the last shot's leaf replaced by a
+  bottle. The first scene's film was kept byte for byte, the second scene was rendered and the
+  whole film joined; the bottle is in the last shot. The second scene had not finished before the
+  change, so this run does not show how much of a finished scene a change to one shot makes again.
+- A change to one shot of two in a finished scene (2026-12-11), on `gpt-5.5`: a film of one scene
+  and two shots, then the last shot's leaf replaced by a bottle. The model revised that one shot's
+  description and rendered without `force`.
+  - Both shots of the scene were made again, not the one: 6 pictures and 2 clips, an estimate of
+    1.36 USD against 1.69 for the first film. The portraits, the story, the script, the storyboard
+    and the first shot's description were kept. This is what "a revision inside one scene reaches
+    that scene" comes to: the scene is the smallest part made again.
+  - The bottle is in the last shot. The first shot, drawn again from the same description, does
+    not look as it did: the street of the first film became a model of a kerb on a white ground,
+    in both shots.
+  - The earlier film was kept and handed back beside the new one. The model's answer said the
+    frames, the clips and the film were made again and did not say that the first shot was one of
+    them.
+- The console's settings for a harness on this base (2026-12-11), looked at by hand: the added
+  skill is listed under Skills with the three that were there, `run_command` is among the 17
+  tools, and Environment offers an environment built before, takes it, and goes back to none.
+
 ## What is not measured yet
 
-- Prompt-cache reads on a Claude model. ViMax sets no cache breakpoint of its own, and on the
-  support matrix's twelve Claude rows nothing was read from cache. The base's route now asks the
-  relay for the breakpoints it sets for the other chat bases, on the two upstreams measured to
-  read them back. Covered by a test; a live turn has not been read since.
-- Whether a command can read the runner's internal key file. A command sees the file's path among
-  its variables. By the code the file and its folder are root's alone and a command runs as the
-  session's own user.
+- A plan a model has rewritten with `run_command`, outside ViMax's own revision: it rendered here,
+  and ViMax's stale marks know nothing of such an edit.
 - A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
   `gpt-5.5` asked the person which one, and the turn ended there, waiting for the answer.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
 - A second provider column of the support matrix, the family tour and the benchmark dimension.
-- A change to a film of more than one scene, a change to its characters, and a render after a
-  revision that failed part way and was asked for again. Covered by tests with stand-ins for
-  ViMax's pipelines, not run on them.
-- `HR_VIMAX_MAX_CLIPS` acting on a live film. It is covered by tests; the measured film needed
-  fewer clips than the cap.
-- A film of more than two shots, and what its pictures and model calls cost.
+- A change to one of a film's characters, and a render after a revision that failed part way and
+  was asked for again. Covered by tests with stand-ins for ViMax's pipelines, not run on them.
+- A film of more than three shots, and what a film's model calls cost.
 - Which video model served the clips of the films measured before 2026-12-06. Since then the
   trace records it with each request.
 - A film on an instance whose one provider's image-to-video model takes its first frame as a
   link and which has no public address ([Video models](video-models.md)): by the catalogue such
   an instance draws every picture and has no model for a clip. Not run.
-- A film of more than one scene, a transition video, and a turn stopped by its step budget part
-  way through a render.
+- A turn stopped by its step budget part way through a render.
