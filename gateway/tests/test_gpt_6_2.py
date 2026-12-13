@@ -30,6 +30,7 @@ DEFAULTS = {
     # gpt-6.2-sol takes function tools on its chat route through a translating aggregator and the
     # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
     "jiuwenswarm": "claude-sonnet-5.5",
+    "freehand": "claude-sonnet-5.5",   # FreeHand, opt-in and still qualifying: the chat bases' default, not measured yet
     "realtime": "gpt-realtime-2.1",
     # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)
     "zcode": "claude-sonnet-5.5",

@@ -1650,6 +1650,18 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("custom", "jiuwenswarm"): "openai-api",
     ("google", "jiuwenswarm"): "openai-api",
     ("harnessrouter", "jiuwenswarm"): "tokenrouter",
+    # FreeHand: the runner drives its `openai-chat` provider through the relay, so every provider
+    # type that can reach the relay's chat/completions route can drive it. Its Responses and
+    # Anthropic Messages providers exist and no turn of this product's has run on either.
+    ("anthropic", "freehand"): "anthropic",
+    ("openai", "freehand"): "openai",
+    ("azure-foundry", "freehand"): "azure",
+    ("openrouter", "freehand"): "openai-api",
+    ("tokenrouter", "freehand"): "tokenrouter", ("vercel", "freehand"): "tokenrouter",
+    ("llmtr", "freehand"): "tokenrouter",
+    ("custom", "freehand"): "openai-api",
+    ("google", "freehand"): "openai-api",
+    ("harnessrouter", "freehand"): "tokenrouter",
     ("anthropic", "fast-agent"): "anthropic",   ("openai", "fast-agent"): "openai",
     ("azure-foundry", "fast-agent"): "azure",
     ("openrouter", "fast-agent"): "openai-api",
@@ -7521,7 +7533,11 @@ _CUSTOM_FORMAT_BACKENDS = {
                # jiuwenswarm: a custom OpenAI endpoint is what its measured client speaks. Its
                # Anthropic dialect exists and is unmeasured here, so it stays off the anthropic set
                # for the reason jcode's and opensquilla's Messages providers do.
-               "jiuwenswarm"},
+               "jiuwenswarm",
+               # freehand: the runner names its `openai-chat` provider, which posts to
+               # <base>/chat/completions. Its other two wires stay off these sets until a turn has
+               # run on one.
+               "freehand"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
@@ -11053,6 +11069,10 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 # one model its process suite has run until its live provider column is measured, so it is named in
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
+# FreeHand is opt-in and still qualifying too. No turn of this product's has run on it yet: its
+# integration is read from the source of v0.1.5 (runner/server.py, the FreeHand block). It starts
+# with the one model the chat-completions bases default to, and its list grows by measurement.
+_MODEL_CATALOG["freehand"] = {"default": _CHAT_BASE_DEFAULT, "models": [_CHAT_BASE_DEFAULT]}
 # Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
 # fast-agent did before their columns ran, so its provider columns measure every id on it; it is
 # therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A
@@ -11066,7 +11086,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime", "freehand"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -11349,7 +11369,10 @@ RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.3-astra", "gpt-6.2-as
 CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "minimax",
                       "cheetahclaws", "grok", "agentzero",
                       "jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
-                      "vibe", "docker-agent", "fast-agent", "jiuwenswarm")
+                      "vibe", "docker-agent", "fast-agent", "jiuwenswarm",
+                      # freehand: the runner names its openai-chat provider, which posts to
+                      # /chat/completions, so a Responses-API-only id would fail on send here too.
+                      "freehand")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -11492,6 +11515,13 @@ for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "jiuwenswarm")] = (_CHANNEL_REFUSES.get((_p, "jiuwenswarm"), frozenset())
                                              | _SOL_PASSTHROUGH_REFUSED)
 _CHANNEL_REFUSES[("harnessrouter", "jiuwenswarm")] = _HR_API_SOL_REFUSED
+# FreeHand declares one function tool (bash) on every chat/completions request (runtime/agent.py at
+# v0.1.5), which is the shape those channels refuse these ids for: the same refusals, by the
+# request's shape and not by a measurement on this base.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "freehand")] = (_CHANNEL_REFUSES.get((_p, "freehand"), frozenset())
+                                          | _SOL_PASSTHROUGH_REFUSED)
+_CHANNEL_REFUSES[("harnessrouter", "freehand")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -23943,6 +23973,18 @@ _BASE_CATALOG: dict[str, dict] = {
         # with write_file withheld the model wrote the file with `exec` instead, which is the honest
         # limit — withholding a tool withholds that tool, not the capability.
         "tool_enforcement": "hard",
+    },
+    "freehand": {
+        "label": "FreeHand", "backend": "freehand", "status": "ready",
+        "system_prompt": ("You are FreeHand working on a real workspace with a shell. Read and edit "
+                          "the files, run the commands, and carry the task through to a working result."),
+        # No switches, and that is the base: FreeHand gives its model ONE tool, `bash`, and has no
+        # setting that withholds it (runtime/agent.py at v0.1.5). A switch here would report a tool
+        # as off while it is callable. An MCP server's tools are not model tools either: the model
+        # is told the servers' names and runs `freehand mcp call` in bash, so a turn's record shows
+        # a bash call where another base shows the server's tool by name.
+        "tools": [],
+        "tool_enforcement": "instruction",
     },
     "jiuwenswarm": {
         "label": "JiuwenSwarm", "backend": "jiuwenswarm", "status": "ready",

@@ -152,6 +152,7 @@ DEFAULTS = {
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
     "zcode": "claude-sonnet-5.5",   # Z Code, opt-in: measured, never gpt-5.4 (Richard 2026-12-05)
     "jiuwenswarm": "claude-sonnet-5.5",    # 0.44.0: measured, never gpt-5.4
+    "freehand": "claude-sonnet-5.5",   # FreeHand, opt-in and still qualifying: the chat bases' default, not measured yet
 }
 
 

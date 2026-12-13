@@ -24,7 +24,7 @@ export interface OobHarness {
   defaultModel?: string;   // the backend default, NOT necessarily models[0]
   moreModels?: number;     // "+N" pill
   status: 'ready' | 'soon';
-  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | 'jiuwenswarm' | null; // gateway backend; null = coming soon
+  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | 'jiuwenswarm' | 'freehand' | null; // gateway backend; null = coming soon
   systemPrompt: string;    // the harness's built-in system prompt (shown read-only)
   tools: string[];         // built-in tools (read-only)
   skills: string[];        // built-in skills (read-only)
@@ -294,6 +294,12 @@ export const OOB: OobHarness[] = [
     // Placeholder only; the chat-completions list, for jcode's reason.
     models: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.2', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-fable-5', 'claude-opus-5.5', 'claude-opus-5', 'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-opus-4.8', 'claude-opus-4.7', 'claude-sonnet-4.6', 'claude-haiku-5.5', 'claude-haiku-4.5', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'grok-4.7', 'grok-4.6', 'grok-4.3', 'grok-4.20', 'muse-wonder-1.0', 'muse-spark-1.3', 'muse-spark-1.2', 'muse-spark-1.1', 'muse-ember-1.1', 'muse-ember-1.0', 'muse-glimmer-30b', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'kimi-k3.1-pro', 'kimi-k3', 'qwen4-max', 'qwen4-35b-a3b', 'qwen3.8-2.4t-a95b', 'qwen3.8-flash', 'qwen3.8-omni-flash', 'qwen3.7-max', 'qwen3.7-plus', 'glm-5.4', 'glm-5.3', 'glm-5.3-flashx', 'glm-5.3-flash', 'mistral-large-4', 'mistral-medium-3.5', 'step-5', 'step-5-preview', 'step-3.7-flash', 'hunyuan-4', 'hunyuan-4-flash', 'mimo-v2.6-pro', 'mimo-v2.6-flash', 'seed-2.1-turbo', 'seed-2.0-lite', 'seed-2.0-mini'], defaultModel: 'claude-sonnet-5.5', moreModels: 0,
     systemPrompt: 'You are an autonomous coding agent. You work on a real git workspace with shell and file access, reading and editing files and running commands to complete the task end to end.',
+    tools: [], skills: [] },
+  { id: 'freehand', name: 'FreeHand', version: 'v0.1.5', backend: 'freehand', status: 'ready',
+    // Placeholder only (the gateway's own list is what the console reads when it can): the one
+    // model this base starts with while it is still qualifying, as Roder's does.
+    models: ['claude-sonnet-5.5'], defaultModel: 'claude-sonnet-5.5', moreModels: 0,
+    systemPrompt: 'You are FreeHand working on a real workspace with a shell. Read and edit the files, run the commands, and carry the task through to a working result.',
     tools: [], skills: [] },
   { id: 'jiuwenswarm', name: 'JiuwenSwarm', version: 'v0.2.10', backend: 'jiuwenswarm', status: 'ready',
     // Placeholder only; the chat-completions list, for jcode's reason (the gateway's own list, which
@@ -784,6 +790,9 @@ const AGENTS_MD_BASES = [
   // workspace is a git PROJECT, which every session here is.
   'dcode',
   'roder',
+  // FreeHand reads AGENTS.md from the repository root down to the working directory, in a folder
+  // marked trusted, which the runner does for the task's workspace.
+  'freehand',
 ];
 export function instructionFileLabel(baseId: string | null | undefined): string {
   const id = baseId || '';
