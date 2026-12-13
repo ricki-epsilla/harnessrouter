@@ -360,6 +360,7 @@ backend_bin() {
     docker-agent) echo "$TOOLS/bin/docker-agent" ;;
     fast-agent) echo "$TOOLS/fast-agent-venv/bin/fast-agent-acp" ;;
     jiuwenswarm) echo "$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process" ;;
+    freehand) echo "$TOOLS/freehand-venv/bin/freehand" ;;
     dcode) echo "$TOOLS/dcode-venv/bin/dcode" ;;
     nanobot) echo "$TOOLS/nanobot-venv/bin/nanobot" ;;
     zeroclaw) echo "$TOOLS/bin/zeroclaw" ;;
@@ -455,7 +456,7 @@ install_base() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime zcode jiuwenswarm "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime zcode jiuwenswarm freehand "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -1794,6 +1795,28 @@ install_vibe() {
   fi
 }
 
+# FreeHand (MIT, microsoft/FreeHand) from PyPI as freehand-ai, pinned to the release the runner's
+# code was read against: the `-p - --json` entry, the event schema (1), the session store and the
+# settings file. OPT-IN: upstream calls itself alpha ("Development Status :: 3 - Alpha") and every
+# release so far is a prerelease, so HR_BACKENDS must name it. Its own venv, for opensquilla's
+# reason: it pins anthropic<2, which must not share the runner's interpreter.
+FREEHAND_LOCKED="0.1.5"
+install_freehand() {
+  fh_ver="${HR_FREEHAND_VERSION:-$FREEHAND_LOCKED}"; fh_ver="${fh_ver#v}"
+  if [ "$fh_ver" = "$FREEHAND_LOCKED" ]; then
+    install_locked_venv "freehand" "${HR_FREEHAND_BASE_PYTHON:-python3}" "$TOOLS/freehand-venv" freehand.lock.txt || return 1
+  else
+    install_unlocked_venv "freehand" "${HR_FREEHAND_BASE_PYTHON:-python3}" "$TOOLS/freehand-venv" "freehand-ai==$fh_ver" || return 1
+  fi
+  # RUN WHAT WAS INSTALLED and compare the version it REPORTS (`freehand --version` prints
+  # "freehand <version>").
+  fh_got="$(iu "$TOOLS/freehand-venv/bin/freehand" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+  if [ "$fh_got" != "$fh_ver" ]; then
+    echo "freehand installed but reports '${fh_got:-nothing}', wanted $fh_ver"
+    rm -rf "$TOOLS/freehand-venv"; return 1
+  fi
+}
+
 # fast-agent (Apache-2.0, evalstate/fast-agent) from PyPI as fast-agent-mcp, pinned to the release
 # the runner's code was measured against. Its own venv, for opensquilla's reason: it pins a large
 # dependency set (mcp, anthropic, openai, google-genai, a2a-sdk) and must not share the runner's
@@ -2443,6 +2466,12 @@ install_backends() {
     install_base vibe "Mistral Vibe" install_vibe || true
   fi
   [ -x "$TOOLS/vibe-venv/bin/vibe" ] && export HR_VIBE_BIN="$TOOLS/vibe-venv/bin/vibe"
+  FREEHAND_PIN="${HR_FREEHAND_VERSION:-$FREEHAND_LOCKED}"; FREEHAND_PIN="${FREEHAND_PIN#v}"
+  if wanted freehand && ! current freehand "$(lock_ident "$FREEHAND_PIN" "$FREEHAND_LOCKED" freehand.lock.txt)"; then
+    echo "[harnessrouter] installing FreeHand $FREEHAND_PIN (MIT, opt-in, alpha upstream)…"
+    install_base freehand "FreeHand" install_freehand || true
+  fi
+  [ -x "$TOOLS/freehand-venv/bin/freehand" ] && export HR_FREEHAND_BIN="$TOOLS/freehand-venv/bin/freehand"
   FAST_AGENT_PIN="${HR_FAST_AGENT_VERSION:-$FAST_AGENT_LOCKED}"; FAST_AGENT_PIN="${FAST_AGENT_PIN#v}"
   if wanted fast-agent && ! current fast-agent "$(lock_ident "$FAST_AGENT_PIN" "$FAST_AGENT_LOCKED" fast-agent.lock.txt)"; then
     echo "[harnessrouter] installing fast-agent $FAST_AGENT_PIN (Apache-2.0)…"

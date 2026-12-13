@@ -147,6 +147,10 @@ run, by you, under their own licenses:
                               mark, ui/public/logos/jiuwenswarm.png, is that project's own app icon
                               (jiuwenswarm/channels/browser/frontend/icons/icon-128.png), unchanged
                               at 128 px, under the same license.
+  FreeHand (freehand)         MIT (microsoft/FreeHand, PyPI freehand-ai; 0.1.5 from PyPI, with its
+                              whole dependency tree pinned by version and hash in docker/locks).
+                              Opt-in: installed only when HR_BACKENDS names it. No mark of the
+                              project's is copied here; the console draws its generic glyph.
 
 Claude Code is distributed under Anthropic's terms and may not be redistributed inside a
 public image; hermes-agent's publisher declared no license before 0.19.0. Installing the
