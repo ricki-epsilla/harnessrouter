@@ -761,6 +761,9 @@ _SESSION_PRESENT = {
     # vibe: _build_vibe asks its own session store (_vibe_session_present) and passes --resume only
     # when the conversation is there, so the id in argv IS that lookup's conclusion.
     "vibe": _argv_session_present,
+    # freehand: _build_freehand looks in FreeHand's own store ($FREEHAND_HOME/sessions/<id>) and
+    # passes --resume only on a hit, so the id in argv IS that lookup's conclusion.
+    "freehand": _argv_session_present,
     # docker-agent passes --session on EVERY turn (an id its store does not have is created with
     # that id, as a new conversation), so the argv says nothing: its store is asked instead.
     "docker-agent": _docker_agent_session_present,
@@ -1164,6 +1167,11 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       "./.harness/home/.jcode/auth.json",
                       "./.harness/home/.jcode/credentials.json",
                       "./.harness/home/.config/jcode",
+                      # freehand: its settings file is written whole at the start of every turn
+                      # and names each MCP server with the headers the harness declared, which
+                      # commonly hold a token. sessions/ beside it is what --resume reads and MUST
+                      # travel, so this is the one file and not the directory.
+                      "./.harness/home/.freehand/config.json",
                       # vibe: its config.toml is rewritten at the start of every turn and can
                       # carry an MCP server's Authorization header (the same standing as
                       # opencode.json and kilo.json above), and $VIBE_HOME/.env is the file its own
@@ -2025,6 +2033,13 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         # (there is no home-directory convention to guess at).
         rootrels = [".harness/fast-agent/skills"]
         entryroot = ".harness/fast-agent/skills"
+    elif backend == "freehand":
+        # $FREEHAND_HOME/skills/<name>/SKILL.md — "the person's own" skills root, the first place
+        # FreeHand looks (session.py skill_dirs), with $FREEHAND_HOME under .harness/home so the
+        # bundle is not handed back as a produced file. Its project roots (<ws>/.agents/skills,
+        # <ws>/.freehand/skills) sit in the directory the person collects.
+        rootrels = [".harness/home/.freehand/skills"]
+        entryroot = ".harness/home/.freehand/skills"
     elif backend == "jiuwenswarm":
         # <data>/agent/workspace/skills/<name>/SKILL.md — the ONE library its loader reads
         # (`get_agent_skills_dir`), with the data dir under .harness/ so the bundle is not handed
@@ -2293,6 +2308,9 @@ _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # dropped in silence and the agent simply never has those tools.
 _BRIDGED_TRANSPORTS = {"codex": ("sse",), "dsh": ("sse",), "goose": ("sse",), "grok": ("sse",),
                        "cheetahclaws": ("http",), "jcode": ("http", "sse"),
+                       # FreeHand's MCP client speaks stdio and "the streamable HTTP transport"
+                       # (mcp.py); an SSE server has no client there.
+                       "freehand": ("sse",),
                        # vibe's mcp_servers take transport "http" | "streamable-http" | "stdio":
                        # the product's own servers are streamable HTTP, which it speaks, and an SSE
                        # server a harness declares has no client there at all.
@@ -2590,6 +2608,12 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
                                    "goose", "kimi", "aider", "openhands", "kilo", "grok",
                                    "agentzero",
                                    "mimo", "jcode", "opensquilla", "nanobot", "vibe",
+                                   # FreeHand reads AGENTS.md (or CLAUDE.md, the first that exists)
+                                   # from the repository root down to the working directory
+                                   # (session.py project_files), and only in a folder marked
+                                   # trusted, which _freehand_settings does. Read in its source at
+                                   # v0.1.5; not yet measured from a request's bytes.
+                                   "freehand",
                                    # docker-agent reads it through its own prompt-files lookup,
                                    # which walks up from the working directory for AGENTS.md and
                                    # CLAUDE.md; the config this runner writes names AGENTS.md in
@@ -2642,7 +2666,9 @@ _NOTE_INLINE_MAX = 64 * 1024
 # (_hermes_forget_system_prompt, _fast_agent_forget_prompt). Nor is Qoder, whose instructions are
 # its remote Agent's system prompt, which a session keeps from the Agent version it was made with:
 # its driver hands a continued session the edit (qoder_driver.instructions_changed_note).
-_PINNED_INSTRUCTIONS = frozenset({"kimi", "grok", "mimo", "dcode", "openhands"})
+# FreeHand sends its instructions "once at the start of a session as part of the first message"
+# (session.py context_block): read in its source at v0.1.5, not yet measured with the check above.
+_PINNED_INSTRUCTIONS = frozenset({"kimi", "grok", "mimo", "dcode", "openhands", "freehand"})
 
 
 # The part of the agent doc that is written for each turn, not edited: what memory recalled for this
@@ -17115,6 +17141,242 @@ def _build_jiuwenswarm(provider: str, auth: Auth, model: str, prompt: str, cwd: 
             pass
     return [JIUWENSWARM_BIN, "--run-json", str(doc)]
 
+# ── FreeHand (microsoft/FreeHand, Python, command `freehand`, PyPI `freehand-ai`) ───────────────
+#
+# READ, NOT YET MEASURED. Everything this block says about FreeHand is read from its source at
+# v0.1.5 (50ffa88); the file and function are named at each claim. No turn of this product's has
+# run on it yet, which is why the base is opt-in and still qualifying.
+#
+# `freehand -p - --json` runs one task with no interface (cli.py run_print): the task is read from
+# standard input, and stdout carries one JSON object per line (ui.py JsonEvents, schema 1):
+#   session {id, path, version, resumed} · model_call {turn} · text {delta} · reasoning {delta}
+#   tool_start {name, args} · tool_end {name, result} · context_edit · retry · compaction*
+#   result {status, summary, session, model, usage}
+# It gives the model ONE tool, `bash`, and nothing switches it off.
+FREEHAND_BIN = os.environ.get("HR_FREEHAND_BIN", "/data/agent-tools/freehand-venv/bin/freehand")
+FREEHAND_PROVIDERS = {"openai", "azure", "openai-api", "tokenrouter", "anthropic"}
+FREEHAND_DEFAULT_MODEL = os.environ.get("FREEHAND_DEFAULT_MODEL", "claude-sonnet-5.5")
+# The variable FreeHand is told to read its key from (--api-key-env). It holds the relay's
+# placeholder, never a connection's key.
+_FREEHAND_KEY_ENV = "HR_FREEHAND_API_KEY"
+# The one wire the runner drives. FreeHand also speaks the Responses API and Anthropic Messages
+# (runtime/providers.py), and it stores a session's transcript in the wire's own format
+# (DEFAULT_CONFIG._doc.provider), so a conversation that changed wire with its model could not be
+# continued. One wire for every model keeps a model switch inside one session.
+_FREEHAND_WIRE = "openai-chat"
+# The schema of the events above (ui.py JSON_SCHEMA), "raised when an event changes its meaning or
+# loses a field". Another number is refused rather than read as this one.
+_FREEHAND_SCHEMA = 1
+# run_turn's statuses for a turn that ended with the model's reply: "done" headless, "replied" for
+# a message to an earlier session (runtime/agent.py run_turn, submit).
+_FREEHAND_OK = frozenset({"done", "replied"})
+_FREEHAND_WHY = {"stopped_max_turns": "the turn limit was reached",
+                 "stopped_usage_limit": "the usage limit was reached",
+                 "interrupted": "the turn was stopped"}
+
+
+def _freehand_home(env: dict, cwd: str) -> pathlib.Path:
+    """$FREEHAND_HOME: sessions, settings, the person's skills and AGENTS.md (runtime/auth.py
+    home). Under the session's redirected $HOME, so it is checkpointed with the task and is not a
+    produced file."""
+    return pathlib.Path(env.get("HOME") or cwd) / ".freehand"
+
+
+def _freehand_session_dir(home: pathlib.Path, session_id: str) -> pathlib.Path | None:
+    """The stored session with exactly this id, or None. FreeHand's own --resume takes a unique
+    PREFIX (session.py find); the runner asks for the whole name, so one conversation's id can
+    never open another's."""
+    if not session_id or "/" in session_id or "\\" in session_id or session_id.startswith("."):
+        return None
+    d = home / "sessions" / session_id
+    return d if (d / "config.json").is_file() else None
+
+
+def _freehand_project_keys(cwd: str) -> list[str]:
+    """What FreeHand records a trust decision under (session.py project_key): the repository a
+    folder is in, or the folder itself. Both are named, so the answer does not depend on whether
+    the workspace is a repository at the moment FreeHand looks."""
+    here = pathlib.Path(cwd).resolve()
+    keys = [str(here)]
+    for p in (here, *here.parents):
+        if (p / ".git").exists():
+            if str(p) not in keys:
+                keys.append(str(p))
+            break
+    return keys
+
+
+def _freehand_mcp(servers: list[dict] | None) -> dict:
+    """`mcp_servers` for FreeHand's settings (mcp.py): a server with "command" is started per call
+    over stdio, one with "url" is reached over streamable HTTP. It has no SSE client, so an SSE
+    server arrives here as the bridge's stdio launcher (_BRIDGED_TRANSPORTS). The model does not
+    get these as tools of its own: it is told their names and runs `freehand mcp call` in bash."""
+    out: dict = {}
+    for i, sv in enumerate(servers or []):
+        if not isinstance(sv, dict):
+            continue
+        name = _mcp_name(sv.get("name") or sv.get("id") or f"server{i}")
+        cmd = sv.get("command")
+        if cmd:
+            argv = cmd if isinstance(cmd, list) else [str(cmd)]
+            entry: dict = {"command": str(argv[0]),
+                           "args": [str(a) for a in argv[1:]] + [str(a) for a in (sv.get("args") or [])]}
+            envv = sv.get("env")
+            if isinstance(envv, dict) and envv:
+                entry["env"] = {str(k): str(v) for k, v in envv.items()}
+        else:
+            url = str(sv.get("url") or "").strip()
+            if not url:
+                continue
+            entry = {"url": url}
+            headers = sv.get("headers")
+            if isinstance(headers, dict) and headers:
+                entry["headers"] = {str(k): str(v) for k, v in headers.items()}
+        out[name] = entry
+    return out
+
+
+def _freehand_settings(home: pathlib.Path, cwd: str, mcp_servers: list[dict] | None) -> None:
+    """Write $FREEHAND_HOME/config.json, whole, every turn: the runner's file, not the person's.
+
+    `projects` marks the workspace trusted. Without it a headless run leaves the project's
+    AGENTS.md and skills out and only says so on stderr (cli.py run_print, UNTRUSTED_HEADLESS), so
+    the harness's whole instruction file would silently not be read."""
+    home.mkdir(parents=True, exist_ok=True)
+    doc: dict = {"projects": {k: "trusted" for k in _freehand_project_keys(cwd)}}
+    servers = _freehand_mcp(mcp_servers)
+    if servers:
+        doc["mcp_servers"] = servers
+    (home / "config.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
+
+
+def _freehand_point_session(d: pathlib.Path, base: str) -> None:
+    """Point a stored session at this turn's relay. A resumed session ignores --provider,
+    --api-base and --api-key-env: "a session keeps the API it was started with" (cli.py
+    run_print), and that is the address in its own config.json, while the relay's address is new
+    with every runner start. --model IS taken on a resume, so the model is not written here."""
+    path = d / "config.json"
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(cfg, dict):
+        return
+    cfg.update(api_base=base, api_key_env=_FREEHAND_KEY_ENV)
+    path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+def _freehand_to_claude(obj: dict, state: dict) -> list[dict]:
+    """Map ONE `freehand -p --json` line to zero+ canonical claude stream-json events."""
+    t = obj.get("type")
+    if state.get("_fh_refused"):
+        return []
+    if t == "session":
+        if obj.get("schema") != _FREEHAND_SCHEMA:
+            state["_fh_refused"] = state["_fh_done"] = True
+            return [{"type": "result", "subtype": "error", "is_error": True, "usage": {},
+                     "result": (f"this FreeHand writes event schema {obj.get('schema')!r} and the runner reads "
+                                f"schema {_FREEHAND_SCHEMA}: the installed version is not the one this was built for")}]
+        return [{"type": "system", "subtype": "init", "session_id": obj.get("id"), "model": state.get("model")}]
+    if t == "model_call":
+        # A new model message begins: the answer is the LAST message's text, not every aside on the way.
+        state["_fh_text"] = ""
+        return []
+    if t == "text":
+        txt = obj.get("delta") or ""
+        if not txt:
+            return []
+        state["_fh_text"] = state.get("_fh_text", "") + txt
+        state["final"] = state["_fh_text"]
+        return [{"type": "assistant", "message": {"content": [{"type": "text", "text": txt}]}}]
+    if t == "tool_start":
+        # The events carry no call id, so one is made here and the matching tool_end takes the
+        # oldest open call of the same name.
+        n = state["_fh_n"] = state.get("_fh_n", 0) + 1
+        call = f"fh{n}"
+        name = str(obj.get("name") or "bash")
+        state.setdefault("_fh_open", []).append((call, name))
+        args = obj.get("args")
+        return [{"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": call, "name": name,
+             "input": args if isinstance(args, dict) else {"arguments": args}}]}}]
+    if t == "tool_end":
+        name = str(obj.get("name") or "bash")
+        opened = state.get("_fh_open") or []
+        hit = next((c for c in opened if c[1] == name), opened[0] if opened else None)
+        if hit is None:
+            return []
+        opened.remove(hit)
+        return [{"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": hit[0], "is_error": False,
+             "content": str(obj.get("result") or "")[:8000]}]}}]
+    if t == "result":
+        state["_fh_done"] = True
+        status = str(obj.get("status") or "")
+        summary = str(obj.get("summary") or "")
+        if status in _FREEHAND_OK:
+            # usage is left empty on purpose: the result's counts are the SESSION's running totals
+            # (ui.py run_headless reads agent.meta), not this turn's, so the relay's count is used.
+            return [{"type": "result", "subtype": "success", "is_error": False,
+                     "result": summary or state.get("final", ""), "usage": {}}]
+        return [{"type": "result", "subtype": "error", "is_error": True, "usage": {},
+                 "result": (summary or _FREEHAND_WHY.get(status) or status or "the run failed")[:2000]}]
+    # reasoning, context_edit, retry, transport_fallback, compaction*: nothing the turn record shows
+    return []
+
+
+def _freehand_eof(state: dict, rc: int) -> list[dict]:
+    """The stream ended with no `result` line: killed, or a failure before the first event. A
+    failure returns an EMPTY result, so the run loop's stderr tail is the reason."""
+    if state.get("_fh_done"):
+        return []
+    if rc == 0:
+        return [{"type": "result", "subtype": "success", "is_error": False,
+                 "result": state.get("final", ""), "usage": {}}]
+    return [{"type": "result", "subtype": "error", "is_error": True, "result": "", "usage": {}}]
+
+
+_freehand_to_claude.eof = _freehand_eof   # type: ignore[attr-defined]
+
+
+def _build_freehand(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
+                    resume_session_id: str | None = None,
+                    mcp_servers: list[dict] | None = None) -> list[str]:
+    pr = provider or "openai-api"
+    if pr not in FREEHAND_PROVIDERS:
+        raise HTTPException(400, f"unknown freehand provider '{pr}' (one of {sorted(FREEHAND_PROVIDERS)})")
+    if not auth.base_url:
+        raise HTTPException(400, f"freehand provider '{pr}' needs a base_url (none configured)")
+    if auth.api_key:
+        # Every keyed turn rides the loopback relay: the connection's key never reaches the CLI's
+        # environment, where the agent's own shell (its only tool) could read it.
+        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True)
+        auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
+    base = (auth.base_url or "").rstrip("/")
+    if not auth.api_format and not base.endswith("/v1"):
+        base += "/v1"       # FreeHand posts to {api_base}/chat/completions (providers.py Chat)
+    home = _freehand_home(env, cwd)
+    _freehand_settings(home, cwd, mcp_servers)
+    env["FREEHAND_HOME"] = str(home)
+    env[_FREEHAND_KEY_ENV] = auth.api_key or ""
+    cmd = [FREEHAND_BIN, "--json", "--model", model]
+    stored = _freehand_session_dir(home, resume_session_id or "")
+    if stored is not None:
+        _freehand_point_session(stored, base)
+        # No --provider/--api-base/--api-key-env here: a resumed session ignores them and says so on stderr.
+        cmd += ["--resume", resume_session_id or ""]
+    else:
+        if resume_session_id:
+            print(f"[resume] freehand: session {resume_session_id} not in this workspace — starting fresh",
+                  flush=True)
+        cmd += ["--provider", _FREEHAND_WIRE, "--api-base", base, "--api-key-env", _FREEHAND_KEY_ENV]
+    # The prompt is handed over on stdin, not on the command line (_prompt_handover): `-p -` reads the
+    # task from standard input (cli.py run_print).
+    _prompt_handover(cwd, prompt, stdin=True)
+    cmd += ["-p", "-"]
+    return cmd
+
+
 BACKENDS = {
     "claude": {"providers": sorted(CLAUDE_PROVIDERS), "default_model": CLAUDE_DEFAULT_MODEL,
                "normalize": _claude_passthrough},
@@ -17254,6 +17516,11 @@ BACKENDS = {
     "jiuwenswarm": {"providers": sorted(JIUWENSWARM_PROVIDERS),
                     "default_model": JIUWENSWARM_DEFAULT_MODEL,
                     "normalize": _jiuwenswarm_to_claude},
+    # freehand's `-p --json` is its own JSON Lines schema (session / model_call / text /
+    # tool_start / tool_end / result), mapped by _freehand_to_claude; its eof covers a run that
+    # ended before the result line.
+    "freehand": {"providers": sorted(FREEHAND_PROVIDERS), "default_model": FREEHAND_DEFAULT_MODEL,
+                 "normalize": _freehand_to_claude},
 }
 
 
@@ -20363,6 +20630,12 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                  # the harness's own variables and the platform's HR_ ones a turn carries
                                  caller_keys=[*_caller_env(req.env),
                                               *(k for k in (req.env or {}) if isinstance(k, str) and k.startswith("HR_"))])
+        elif backend == "freehand":
+            model = model or FREEHAND_DEFAULT_MODEL
+            # Skills are already on disk at $FREEHAND_HOME/skills (_write_skills). No tools_disabled:
+            # bash is this agent's only tool and nothing switches it off.
+            cmd = _build_freehand(req.provider, auth, model, req.prompt, cwd, env,
+                                  resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers)
         elif backend == "jiuwenswarm":
             model = model or JIUWENSWARM_DEFAULT_MODEL
             # Skills are already in the one library its loader reads, under the data dir, so
