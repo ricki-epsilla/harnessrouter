@@ -296,9 +296,9 @@ export const OOB: OobHarness[] = [
     systemPrompt: 'You are an autonomous coding agent. You work on a real git workspace with shell and file access, reading and editing files and running commands to complete the task end to end.',
     tools: [], skills: [] },
   { id: 'freehand', name: 'FreeHand', version: 'v0.1.5', backend: 'freehand', status: 'ready',
-    // Placeholder only (the gateway's own list is what the console reads when it can): the one
-    // model this base starts with while it is still qualifying, as Roder's does.
-    models: ['claude-sonnet-5.5'], defaultModel: 'claude-sonnet-5.5', moreModels: 0,
+    // Placeholder only (the gateway's own list is what the console reads when it can): the two
+    // models this base starts with while it is still qualifying.
+    models: ['claude-sonnet-5.5', 'claude-sonnet-5'], defaultModel: 'claude-sonnet-5.5', moreModels: 0,
     systemPrompt: 'You are FreeHand working on a real workspace with a shell. Read and edit the files, run the commands, and carry the task through to a working result.',
     tools: [], skills: [] },
   { id: 'jiuwenswarm', name: 'JiuwenSwarm', version: 'v0.2.10', backend: 'jiuwenswarm', status: 'ready',

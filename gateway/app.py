@@ -11072,7 +11072,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # FreeHand is opt-in and still qualifying too. No turn of this product's has run on it yet: its
 # integration is read from the source of v0.1.5 (runner/server.py, the FreeHand block). It starts
 # with the one model the chat-completions bases default to, and its list grows by measurement.
-_MODEL_CATALOG["freehand"] = {"default": _CHAT_BASE_DEFAULT, "models": [_CHAT_BASE_DEFAULT]}
+_MODEL_CATALOG["freehand"] = {"default": _CHAT_BASE_DEFAULT, "models": [_CHAT_BASE_DEFAULT, "claude-sonnet-5"]}
 # Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
 # fast-agent did before their columns ran, so its provider columns measure every id on it; it is
 # therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A

@@ -29,7 +29,8 @@ Every provider call goes through the loopback relay. FreeHand is told to read it
 `HR_FREEHAND_API_KEY`, which holds the relay's placeholder; the connection's key stays in the
 runner.
 
-The catalog starts with one model, `claude-sonnet-5.5`, and grows as models are measured on it.
+The catalog starts with `claude-sonnet-5.5` and `claude-sonnet-5`, and grows as models are measured
+on it.
 
 ## What it takes from a harness
 
@@ -38,7 +39,7 @@ The catalog starts with one model, `claude-sonnet-5.5`, and grows as models are 
 | Instructions | The workspace's `AGENTS.md`. FreeHand reads it only in a folder marked trusted, which the runner does for the task's workspace before every turn. It sends the file once, when a conversation starts; after an edit, a continued conversation is handed the current file ahead of its message. |
 | Skills | Written to `.harness/home/.freehand/skills/`, FreeHand's own skills folder. The model is told each skill's name and description and reads the rest when it uses one. |
 | MCP servers | Registered in FreeHand's settings: stdio and streamable HTTP directly, SSE through the runner's bridge. **They are not tools of the model.** The model is told the servers' names and calls one by running `freehand mcp call <server> <tool>` in `bash`, so a turn's record shows a `bash` call where another base shows the server's tool by name. |
-| Tool switches | None. `bash` is the agent's only tool and FreeHand has no setting that withholds it, so the console offers no switch for this base. |
+| Tool switches | None. `bash` is the agent's only tool and FreeHand has no setting that withholds it, so the console offers no switch for this base. A tool a harness names as disabled is asked off in the instructions, not blocked. |
 | Usage | Counted by the relay. FreeHand's own result reports the conversation's running totals, not the turn's. |
 
 ## Installation

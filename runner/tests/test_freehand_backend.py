@@ -24,6 +24,7 @@ import pytest
 from fastapi import HTTPException
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import server  # noqa: E402
 from server import (Auth, BACKENDS, CHECKPOINT_EXCLUDE, FREEHAND_BIN,  # noqa: E402
                     _BRIDGED_TRANSPORTS, _PINNED_INSTRUCTIONS, _agent_doc_path,
                     _build_freehand, _freehand_eof, _freehand_home, _freehand_to_claude,
@@ -311,3 +312,12 @@ def test_a_run_killed_before_its_result_is_an_error_with_no_reason_of_ours():
 def test_a_stream_that_ended_cleanly_without_a_result_keeps_what_was_said():
     _, state = _norm([SESSION, {"type": "text", "delta": "said"}])
     assert _freehand_eof(state, 0)[0]["result"] == "said"
+
+
+def test_a_disabled_tool_is_asked_off_in_the_instructions():
+    """FreeHand has no setting that withholds a tool, so the gateway's catalog says "instruction"
+    for it; that word is only true if the runner does the asking."""
+    assert "freehand" in server._TOOLS_OFF_BY_REQUEST
+    note = server._disabled_tools_note("freehand", ["mcp__probe__echo"])
+    assert "mcp__probe__echo" in note and "Disabled tools" in note
+    assert server._disabled_tools_note("freehand", []) == ""

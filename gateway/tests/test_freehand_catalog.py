@@ -7,7 +7,8 @@ runner's, and to three facts read from FreeHand's source at v0.1.5:
     a switch would report a tool as off while it is callable (UHP section 4.3);
   * the runner names FreeHand's `openai-chat` provider, so every connection is wired to a provider
     the runner's builder takes, and the base sits with the chat-completions bases;
-  * no model has run on it, so it is still qualifying and starts with the chat bases' default alone.
+  * no model has run on it, so it is still qualifying and starts with the chat bases' default and
+    the model that default always sits beside (test_sonnet_5_5.py), nothing more.
 """
 import os
 import pathlib
@@ -35,9 +36,10 @@ def test_every_connection_is_wired_to_a_provider_the_runner_takes():
     assert set(BACKENDS["freehand"]["providers"]) == set(FREEHAND_PROVIDERS)
 
 
-def test_it_starts_with_one_model_and_is_still_qualifying():
+def test_it_starts_with_two_models_and_is_still_qualifying():
     cat = A._MODEL_CATALOG["freehand"]
-    assert cat["models"] == [cat["default"]] == [A._CHAT_BASE_DEFAULT]
+    assert cat["default"] == A._CHAT_BASE_DEFAULT
+    assert cat["models"] == [A._CHAT_BASE_DEFAULT, "claude-sonnet-5"]
     assert FREEHAND_DEFAULT_MODEL == cat["default"]
     assert "freehand" in A._STILL_QUALIFYING
 

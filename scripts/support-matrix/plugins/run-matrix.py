@@ -72,7 +72,13 @@ BASES = ["claude-code", "codex", "hermes", "goose", "gemini", "qwen", "opencode"
          # server to the url shape. Its MCP path is also the one the judge has to be told about:
          # with progressive tool exposure on, the server's tools are reached through `tool_search`
          # and `tool_call`, so the tool NAMES in a turn record are the dispatchers'.
-         "jiuwenswarm"]
+         "jiuwenswarm",
+         # freehand (read at v0.1.5, no column measured yet): its settings take a stdio server and
+         # a streamable HTTP one; it has no SSE client, so that column is the runner's bridge
+         # (_BRIDGED_TRANSPORTS). An MCP server's tools are NOT model tools on this base: the model
+         # runs `freehand mcp call <server> <tool>` in bash, so a judge reading tool NAMES sees a
+         # bash call and has to read its command.
+         "freehand"]
 NO_STDIO: set[str] = set()
 # The public probe the remote columns call: its SSE end answers PROBE-SSE-<id>, its streamable-HTTP
 # end PROBE-HTTP-<id>. Both are the same fixed server, so a wrong answer is the base, not the probe.

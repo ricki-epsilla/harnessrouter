@@ -20093,11 +20093,13 @@ def capabilities(identifier: str = "") -> dict:
 #                 those are asked unless their whole row is off.
 #   opensquilla — `--permissions` picks a posture (restricted / bypass / full); there is no
 #                 per-tool deny list anywhere on its agent CLI.
+#   freehand    — one tool, `bash`, and no setting that withholds it or anything reached through
+#                 it (an MCP server's tool is a `freehand mcp call` in bash), so every name is asked.
 # Qwen Code, Gemini CLI and Cline have one each in a settings file (_qwen_settings, _gemini_settings,
 # _cline_settings).
 # The gateway's catalog says the same thing per base (tool_enforcement "instruction" for exactly
 # these), and gateway/tests/test_tool_enforcement_parity.py holds the two together.
-_TOOLS_OFF_BY_REQUEST = frozenset({"codex", "hermes", "dsh", "opensquilla"})
+_TOOLS_OFF_BY_REQUEST = frozenset({"codex", "hermes", "dsh", "opensquilla", "freehand"})
 
 
 def _disabled_tools_note(backend: str, tools_disabled: list[str] | None) -> str:
