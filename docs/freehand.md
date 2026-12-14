@@ -76,17 +76,26 @@ chat-completions provider (no model, no network). The captured streams are the t
 - An edited `AGENTS.md` does not reach a continued conversation by itself: the request still
   carried the first copy. This is why the runner hands the current file over as a note.
 - A stored session runs its commands in the working directory it stored. The runner rewrites it
-  before a resume; without that, a workspace restored at another path ran in the old one.
-- FreeHand runs each command in a login shell, which resets `PATH` on the image. The runner puts
-  the turn's `PATH` back through `~/.bash_profile` in the session's home.
+  before a resume; without that, a workspace restored at another path ran in the old one. With it,
+  the commands ran in the new path and found the task's files.
+- FreeHand runs each command in a login shell, which resets `PATH` on the image: a tool on the
+  turn's `PATH` was not found. The runner puts the `PATH` back through `~/.bash_profile` in the
+  session's home, and the same tool was then found.
+- FreeHand's own folder is not on a turn's `PATH`, so it names itself to the model by its
+  interpreter's full path, and an MCP call spelled that way reached the server and returned its
+  result.
 - A command's result ends with `[exit <code>, <seconds>s]`; a non-zero code is recorded as an
   error result.
 - Stopped with SIGINT in the middle of a command, FreeHand exits 130 within a second and leaves no
-  command running; killed outright, it leaves the command behind, which the runner's own stop
-  removes. The next turn continued the conversation in both cases.
+  command running; killed outright, it leaves the command behind. The runner's stop (the group
+  stopped, descendants killed by parent pid, the group killed) left none. The next turn continued
+  the conversation in every case.
 - A refused key ends the turn as an error with the provider's status and message.
 - The result's `usage` is the conversation's running total.
 
-Not yet measured: the two `PATH` and working-directory fixes above as fixes (they were written
-from the measurement and have unit tests); an MCP call end to end; any turn with a real model;
-every step of `docs/harness-verification.md`; the support matrix columns.
+Each step above that the runner performs (the settings file, the rewritten session, the
+`.bash_profile`, the stop) was done by hand in the measurement, as the runner's code does it; the
+runner itself has not driven FreeHand yet.
+
+Not yet measured: any turn with a real model; a turn through the runner and the relay; every step
+of `docs/harness-verification.md`; the support matrix columns.
