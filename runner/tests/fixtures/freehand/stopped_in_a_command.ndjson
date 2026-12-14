@@ -1,0 +1,3 @@
+{"type": "session", "schema": 1, "id": "20261214-043707-c83d0c", "path": "/work/ws/.harness/home/.freehand/sessions/20261214-043707-c83d0c", "version": "0.1.5", "resumed": true}
+{"type": "model_call", "turn": 5}
+{"type": "tool_start", "name": "bash", "args": {"command": "sleep 60"}}

@@ -249,8 +249,8 @@ def test_a_continued_fast_agent_turn_after_an_edit_takes_the_current_file(turn, 
 
 def test_the_bases_that_keep_their_first_copy_are_named():
     """Each one measured keeping it; a base that rebuilds its prompt every turn is not sent a note.
-    freehand is the exception to "measured": it is here from its source at v0.1.5 (the instructions
-    go into a session's first message only), and no run has confirmed it yet."""
+    freehand was measured on 0.1.5 against a recording stand-in (2026-12-14): after an edit, a
+    resumed session's request still carried the first copy and not the new one."""
     assert server._PINNED_INSTRUCTIONS == {"kimi", "grok", "mimo", "dcode", "openhands", "freehand"}
 
 

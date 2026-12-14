@@ -1172,6 +1172,7 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       # commonly hold a token. sessions/ beside it is what --resume reads and MUST
                       # travel, so this is the one file and not the directory.
                       "./.harness/home/.freehand/config.json",
+                      "./.harness/home/.bash_profile",
                       # vibe: its config.toml is rewritten at the start of every turn and can
                       # carry an MCP server's Authorization header (the same standing as
                       # opencode.json and kilo.json above), and $VIBE_HOME/.env is the file its own
@@ -17250,11 +17251,17 @@ def _freehand_settings(home: pathlib.Path, cwd: str, mcp_servers: list[dict] | N
     (home / "config.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
 
 
-def _freehand_point_session(d: pathlib.Path, base: str) -> None:
-    """Point a stored session at this turn's relay. A resumed session ignores --provider,
-    --api-base and --api-key-env: "a session keeps the API it was started with" (cli.py
-    run_print), and that is the address in its own config.json, while the relay's address is new
-    with every runner start. --model IS taken on a resume, so the model is not written here."""
+def _freehand_point_session(d: pathlib.Path, base: str, cwd: str) -> None:
+    """Point a stored session at this turn's relay and this turn's workspace. A resumed session
+    ignores --provider, --api-base and --api-key-env: "a session keeps the API it was started
+    with" (cli.py run_print), and that is the address in its own config.json, while the relay's
+    address is new with every runner start. --model IS taken on a resume, so the model is not
+    written here.
+
+    `workdir` is stored the same way and is where every command runs. MEASURED on 0.1.5
+    (2026-12-14): a session resumed from a workspace at another path ran `pwd` in the OLD path,
+    which FreeHand had created again, empty (agent.py makes the workdir before each command), so
+    the task's files were not there."""
     path = d / "config.json"
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
@@ -17262,8 +17269,36 @@ def _freehand_point_session(d: pathlib.Path, base: str) -> None:
         return
     if not isinstance(cfg, dict):
         return
-    cfg.update(api_base=base, api_key_env=_FREEHAND_KEY_ENV)
+    cfg.update(api_base=base, api_key_env=_FREEHAND_KEY_ENV, workdir=str(pathlib.Path(cwd).resolve()))
     path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+def _freehand_login_path(env: dict, cwd: str) -> None:
+    """Keep the turn's PATH through FreeHand's shell. It runs every command as `bash -lc`
+    (agent.py), a LOGIN shell, and the image's /etc/profile sets PATH afresh for a user who is not
+    root: the tools the instance installed for agents, and the harness's own environment, are then
+    not found. MEASURED on 0.1.5 (2026-12-14): a command that was on the process's PATH answered
+    "command not found" inside a turn.
+
+    A login bash reads ~/.bash_profile after /etc/profile, and $HOME is the session's own
+    (.harness/home), so the PATH is put back there. Written whole every turn: the runner's file."""
+    home = pathlib.Path(env.get("HOME") or cwd)
+    path = env.get("PATH") or os.environ.get("PATH") or ""
+    if not path:
+        return
+    home.mkdir(parents=True, exist_ok=True)
+    (home / ".bash_profile").write_text(
+        "# Written by the runner before every turn; an edit here is replaced.\n"
+        f"export PATH={shlex.quote(path)}\n"
+        '[ -f "$HOME/.profile" ] && . "$HOME/.profile"\n', encoding="utf-8")
+
+
+# A command's result ends with FreeHand's own line, "[exit <code>, <seconds>s]" (measured on 0.1.5).
+_FREEHAND_EXIT = re.compile(r"\[exit (-?\d+), [0-9.]+s\]\s*$")
+# What FreeHand adds to a refused key (measured on 0.1.5, a 401): "... Check the key in
+# $HR_FREEHAND_API_KEY, or save a new one with `freehand login`." Advice for a person at FreeHand's
+# own terminal; here the key is the connection's, and the variable holds the relay's placeholder.
+_FREEHAND_KEY_ADVICE = re.compile(r"\s*Check the key in \$\w+, or save a new one with `freehand login`\.")
 
 
 def _freehand_to_claude(obj: dict, state: dict) -> list[dict]:
@@ -17307,13 +17342,15 @@ def _freehand_to_claude(obj: dict, state: dict) -> list[dict]:
         if hit is None:
             return []
         opened.remove(hit)
+        result = str(obj.get("result") or "")
+        code = _FREEHAND_EXIT.search(result)
         return [{"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": hit[0], "is_error": False,
-             "content": str(obj.get("result") or "")[:8000]}]}}]
+            {"type": "tool_result", "tool_use_id": hit[0], "is_error": bool(code and code.group(1) != "0"),
+             "content": result[:8000]}]}}]
     if t == "result":
         state["_fh_done"] = True
         status = str(obj.get("status") or "")
-        summary = str(obj.get("summary") or "")
+        summary = _FREEHAND_KEY_ADVICE.sub("", str(obj.get("summary") or ""))
         if status in _FREEHAND_OK:
             # usage is left empty on purpose: the result's counts are the SESSION's running totals
             # (ui.py run_headless reads agent.meta), not this turn's, so the relay's count is used.
@@ -17357,12 +17394,13 @@ def _build_freehand(provider: str, auth: Auth, model: str, prompt: str, cwd: str
         base += "/v1"       # FreeHand posts to {api_base}/chat/completions (providers.py Chat)
     home = _freehand_home(env, cwd)
     _freehand_settings(home, cwd, mcp_servers)
+    _freehand_login_path(env, cwd)
     env["FREEHAND_HOME"] = str(home)
     env[_FREEHAND_KEY_ENV] = auth.api_key or ""
     cmd = [FREEHAND_BIN, "--json", "--model", model]
     stored = _freehand_session_dir(home, resume_session_id or "")
     if stored is not None:
-        _freehand_point_session(stored, base)
+        _freehand_point_session(stored, base, cwd)
         # No --provider/--api-base/--api-key-env here: a resumed session ignores them and says so on stderr.
         cmd += ["--resume", resume_session_id or ""]
     else:

@@ -5,8 +5,9 @@ headless command, `freehand -p - --json`. Each turn starts one process: the task
 standard input, and the process prints one JSON event per line until the model replies. The
 conversation stays in the task's folder, under `.harness/home/.freehand/sessions/`.
 
-**Status: opt-in and still qualifying.** The integration is written from FreeHand's source at
-v0.1.5. This page says what has been measured and what has not.
+**Status: opt-in and still qualifying.** The pinned version, 0.1.5, has been measured against a
+scripted stand-in for a provider; no turn with a real model has run. The last section says which
+is which.
 
 ## What it is
 
@@ -62,6 +63,30 @@ event schema 1 and refuses a FreeHand that prints another schema, with that as t
 
 ## Measured and not measured
 
-Not yet measured on this base: every step of `docs/harness-verification.md`. The builder, the
-event mapping and the settings file are covered by unit tests whose events are written from the
-source rather than captured from a run.
+Measured on 2026-12-14, on 0.1.5 installed from the lock, against a scripted stand-in for a
+chat-completions provider (no model, no network). The captured streams are the tests' fixtures,
+`runner/tests/fixtures/freehand/`.
+
+- The lock installs and `freehand --version` reports 0.1.5 (arm64).
+- A turn posts to `<base>/chat/completions` with the relay's placeholder, declares one tool
+  (`bash`), and carries the workspace's `AGENTS.md`, each skill's name, description and path, and
+  the MCP servers' names.
+- A second process continues the conversation at a rewritten address, with its history, and takes
+  a new `--model`.
+- An edited `AGENTS.md` does not reach a continued conversation by itself: the request still
+  carried the first copy. This is why the runner hands the current file over as a note.
+- A stored session runs its commands in the working directory it stored. The runner rewrites it
+  before a resume; without that, a workspace restored at another path ran in the old one.
+- FreeHand runs each command in a login shell, which resets `PATH` on the image. The runner puts
+  the turn's `PATH` back through `~/.bash_profile` in the session's home.
+- A command's result ends with `[exit <code>, <seconds>s]`; a non-zero code is recorded as an
+  error result.
+- Stopped with SIGINT in the middle of a command, FreeHand exits 130 within a second and leaves no
+  command running; killed outright, it leaves the command behind, which the runner's own stop
+  removes. The next turn continued the conversation in both cases.
+- A refused key ends the turn as an error with the provider's status and message.
+- The result's `usage` is the conversation's running total.
+
+Not yet measured: the two `PATH` and working-directory fixes above as fixes (they were written
+from the measurement and have unit tests); an MCP call end to end; any turn with a real model;
+every step of `docs/harness-verification.md`; the support matrix columns.

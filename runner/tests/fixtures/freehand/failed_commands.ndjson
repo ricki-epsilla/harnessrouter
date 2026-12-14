@@ -1,0 +1,11 @@
+{"type": "session", "schema": 1, "id": "20261214-043707-c83d0c", "path": "/work/ws/.harness/home/.freehand/sessions/20261214-043707-c83d0c", "version": "0.1.5", "resumed": true}
+{"type": "model_call", "turn": 8}
+{"type": "tool_start", "name": "bash", "args": {"command": "freehand mcp tools probe"}}
+{"type": "tool_end", "name": "bash", "result": "/usr/bin/bash: line 1: freehand: command not found\n[exit 127, 0.0s]"}
+{"type": "model_call", "turn": 9}
+{"type": "tool_start", "name": "bash", "args": {"command": "freehand mcp call probe echo '{\"text\":\"MCP-OK\"}'"}}
+{"type": "tool_end", "name": "bash", "result": "/usr/bin/bash: line 1: freehand: command not found\n[exit 127, 0.0s]"}
+{"type": "model_call", "turn": 10}
+{"type": "text", "delta": "DONE-"}
+{"type": "text", "delta": "SEVEN"}
+{"type": "result", "status": "replied", "summary": "DONE-SEVEN", "session": "/work/ws/.harness/home/.freehand/sessions/20261214-043707-c83d0c", "model": "probe-model-b", "usage": {"model_calls": 10, "tool_calls": 4, "input_tokens": 110, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 70, "cost_usd": 0.0}}

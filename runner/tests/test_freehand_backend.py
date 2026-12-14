@@ -1,9 +1,15 @@
-"""The freehand base (microsoft/FreeHand, PyPI `freehand-ai`), read at v0.1.5.
+"""The freehand base (microsoft/FreeHand, PyPI `freehand-ai`), pinned at 0.1.5.
 
-NOT MEASURED YET. The events these tests feed the normaliser are written by hand from FreeHand's
-source (ui.py JsonEvents and run_headless name every field), not captured from a run, so they
-agree with the reading of that source and with nothing else. They are to be replaced by captured
-streams once a turn has run against the pinned version.
+Two kinds of evidence, kept apart:
+
+  * MEASURED (2026-12-14, 0.1.5 from the hashed lock, against a scripted stand-in for a
+    chat-completions provider): the streams under fixtures/freehand/ are FreeHand's own output,
+    unchanged, and the tests named `..._captured...` read them. Also measured there and pinned
+    here: the stored working directory a resumed session runs in, the PATH a command loses in
+    FreeHand's login shell, the result line a command ends with, and what a refused key says.
+  * READ IN THE SOURCE, not captured: the events the remaining normaliser tests build by hand
+    (statuses other than done/replied/error, a schema other than 1, calls that overlap). No run
+    has produced those yet. No turn with a real model has run at all.
 
 Each test pins one thing that would otherwise fail silently:
 
@@ -215,12 +221,12 @@ def test_an_id_that_is_a_path_is_never_looked_up(bad):
 def test_a_resumed_session_is_pointed_at_this_turns_relay():
     ws = _ws()
     _, env = _build(ws)
-    d = _stored(ws, env, workdir="/kept")
+    d = _stored(ws, env, bash_timeout_s=77)
     argv, env = _build(ws, env=env, key="sk-the-real-key", resume_session_id=SID)
     cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
     assert cfg["api_base"].startswith("http://127.0.0.1:") and cfg["api_base"] != "http://127.0.0.1:1/v1"
     assert cfg["api_key_env"] in env and cfg["api_key_env"] != "OLD"
-    assert cfg["workdir"] == "/kept" and cfg["provider"] == "openai-chat"
+    assert cfg["bash_timeout_s"] == 77 and cfg["provider"] == "openai-chat"   # the rest is kept
     # the address flags are ignored on a resume and answered with a line on stderr, so none is sent
     assert not {"--provider", "--api-base", "--api-key-env"} & set(argv)
     assert argv[argv.index("--model") + 1] == "gpt-6.2-sol"
@@ -321,3 +327,85 @@ def test_a_disabled_tool_is_asked_off_in_the_instructions():
     note = server._disabled_tools_note("freehand", ["mcp__probe__echo"])
     assert "mcp__probe__echo" in note and "Disabled tools" in note
     assert server._disabled_tools_note("freehand", []) == ""
+
+
+# ── captured from 0.1.5 (fixtures/freehand/README.md) ────────────────────────────────────────
+FIX = pathlib.Path(__file__).resolve().parent / "fixtures" / "freehand"
+
+
+def _captured(name):
+    return [json.loads(line) for line in (FIX / name).read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_a_captured_first_turn_reads_as_a_session_a_call_its_result_and_the_answer():
+    events, state = _norm(_captured("first_turn.ndjson"))
+    assert events[0]["type"] == "system" and events[0]["session_id"] == "20261214-043707-c83d0c"
+    (use,) = _blocks(events, "tool_use")
+    (res,) = _blocks(events, "tool_result")
+    assert use["name"] == "bash" and use["input"] == {"command": "echo PROBE-FILE > made.txt && cat made.txt"}
+    assert res["tool_use_id"] == use["id"] and res["is_error"] is False and res["content"].startswith("PROBE-FILE")
+    assert "".join(b["text"] for b in _blocks(events, "text")) == "DONE-ONE"
+    assert events[-1]["subtype"] == "success" and events[-1]["result"] == "DONE-ONE"
+
+
+def test_a_captured_resumed_turns_running_totals_are_not_its_usage():
+    lines = _captured("resumed_turn.ndjson")
+    assert lines[-1]["status"] == "replied" and lines[-1]["usage"]["model_calls"] == 3   # one call this turn
+    events, _ = _norm(lines)
+    assert events[-1]["subtype"] == "success" and events[-1]["usage"] == {}
+
+
+def test_a_captured_command_that_exits_non_zero_is_an_error_result():
+    events, _ = _norm(_captured("failed_commands.ndjson"))
+    results = _blocks(events, "tool_result")
+    assert len(results) == 2 and all(r["is_error"] for r in results)
+    assert all("[exit 127" in r["content"] for r in results)
+    assert events[-1]["subtype"] == "success"       # the turn itself went on and answered
+
+
+def test_a_captured_refused_key_keeps_the_providers_words_and_drops_freehands_advice():
+    lines = _captured("refused_key.ndjson")
+    assert "freehand login" in lines[-1]["summary"] and "$HR_FREEHAND_API_KEY" in lines[-1]["summary"]
+    events, _ = _norm(lines)
+    last = events[-1]
+    assert last["subtype"] == "error" and last["is_error"] is True
+    assert "HTTP 401" in last["result"] and "STAND-IN-401" in last["result"]
+    assert "freehand login" not in last["result"] and "HR_FREEHAND_API_KEY" not in last["result"]
+
+
+def test_a_captured_turn_stopped_in_a_command_ends_as_an_error_with_no_reason_of_ours():
+    lines = _captured("stopped_in_a_command.ndjson")
+    assert [x["type"] for x in lines] == ["session", "model_call", "tool_start"]
+    events, state = _norm(lines)
+    (end,) = server._freehand_eof(state, 130)
+    assert end["subtype"] == "error" and end["result"] == ""
+
+
+# ── measured on 0.1.5, 2026-12-14 ────────────────────────────────────────────────────────────
+def test_a_resumed_session_runs_in_this_turns_workspace_and_not_the_one_it_stored():
+    """A workspace restored at another path: FreeHand ran `pwd` in the stored path, which it had
+    made again, empty."""
+    ws = _ws()
+    _, env = _build(ws)
+    d = _stored(ws, env, workdir="/somewhere/else")
+    _build(ws, env=env, resume_session_id=SID)
+    assert json.loads((d / "config.json").read_text(encoding="utf-8"))["workdir"] == str(pathlib.Path(ws).resolve())
+
+
+def test_the_turns_path_is_put_back_for_freehands_login_shell():
+    """`bash -lc` reads /etc/profile, which sets PATH afresh; ~/.bash_profile is read after it."""
+    ws = _ws()
+    env = {"HOME": str(pathlib.Path(ws) / ".harness" / "home"), "PATH": "/data/agent-tools/bin:/an odd dir/bin:/usr/bin"}
+    _build(ws, env)
+    text = (pathlib.Path(env["HOME"]) / ".bash_profile").read_text()
+    assert "export PATH='/data/agent-tools/bin:/an odd dir/bin:/usr/bin'" in text
+    assert "./.harness/home/.bash_profile" in CHECKPOINT_EXCLUDE
+
+
+def test_freehands_own_folder_is_not_put_on_the_path():
+    """With `freehand` not on its PATH, FreeHand tells the model its own interpreter by full path
+    (session.py own_command), which a login shell cannot lose. Putting the venv's bin on PATH
+    would also hand the agent that venv's python as `python`."""
+    ws, env = _ws(), {"PATH": "/usr/bin"}
+    _build(ws, env)
+    assert str(pathlib.Path(FREEHAND_BIN).parent) not in env["PATH"].split(":")
